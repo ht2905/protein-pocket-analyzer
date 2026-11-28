@@ -70,15 +70,13 @@ flamegraph.svg
 # ==============================================================================
 # Repo-specific
 # ==============================================================================
-# Downloaded/generated datasets (reproduced via data-prep script)
-data/raw/
+# Generated/derived datasets (reproduced via data-prep scripts)
 data/normalized/
 data/synthetic/
-*.cif
-*.cif.gz
-*.pdb.gz
 
-# Allow small Protein Data Bank (.pdb) fixtures in tests/ or data/fixtures/
+# Allow Protein Data Bank (.pdb/.cif.gz) inputs in data/raw/, tests/, and data/fixtures/
 # (overrides Rust's *.pdb MSVC debug-symbol rule above)
+!data/raw/**/*.pdb
+!data/raw/**/*.cif.gz
 !tests/**/*.pdb
 !data/fixtures/**/*.pdb
