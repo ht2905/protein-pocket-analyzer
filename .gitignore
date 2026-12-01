@@ -80,3 +80,8 @@ data/synthetic/
 !data/raw/**/*.cif.gz
 !tests/**/*.pdb
 !data/fixtures/**/*.pdb
+
+
+# Added by cargo
+
+/target
