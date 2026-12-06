@@ -1,0 +1,130 @@
+//! Baseline: linear scan over all points.
+
+use crate::index::{QueryStats, SpatialIndex};
+use crate::point::Point3;
+
+/// Complexity: build O(N) (copies the points), query Theta(N) in best, average
+/// and worst case (exactly N distance computations, independent of r and
+/// distribution), space O(N). It also serves as the correctness oracle.
+pub struct BruteForce {
+    points: Vec<Point3>,
+}
+
+impl SpatialIndex for BruteForce {
+    fn build(points: &[Point3]) -> Self {
+        assert!(
+            u32::try_from(points.len()).is_ok(),
+            "atom indices are u32: at most u32::MAX points"
+        );
+        Self {
+            points: points.to_vec(),
+        }
+    }
+
+    fn radius_query(&self, q: Point3, r: f32, out: &mut Vec<u32>, stats: &mut QueryStats) {
+        out.clear();
+        // Negative or NaN radius: nothing can match, so do no work.
+        if r.is_nan() || r < 0.0 {
+            return;
+        }
+        let r_sq = r * r;
+        // Scanning in index order makes the output sorted without a sort.
+        // No nodes or cells exist, so nodes_or_cells_visited stays untouched.
+        for (i, &p) in self.points.iter().enumerate() {
+            if stats.within(p, q, r_sq) {
+                out.push(i as u32);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn query(idx: &BruteForce, q: Point3, r: f32) -> (Vec<u32>, QueryStats) {
+        let mut out = Vec::new();
+        let mut stats = QueryStats::default();
+        idx.radius_query(q, r, &mut out, &mut stats);
+        (out, stats)
+    }
+
+    fn line(n: usize) -> Vec<Point3> {
+        (0..n).map(|i| Point3::new(i as f32, 0.0, 0.0)).collect()
+    }
+
+    #[test]
+    fn empty_set() {
+        let idx = BruteForce::build(&[]);
+        let (out, stats) = query(&idx, Point3::default(), 10.0);
+        assert!(out.is_empty());
+        assert_eq!(stats.dist_sq_calls, 0);
+    }
+
+    #[test]
+    fn single_point_hit_and_miss() {
+        let idx = BruteForce::build(&[Point3::new(1.0, 0.0, 0.0)]);
+        assert_eq!(query(&idx, Point3::default(), 1.0).0, vec![0]);
+        assert!(query(&idx, Point3::default(), 0.99).0.is_empty());
+    }
+
+    #[test]
+    fn zero_radius_matches_exact_coordinates() {
+        let idx = BruteForce::build(&line(3));
+        assert_eq!(query(&idx, Point3::new(1.0, 0.0, 0.0), 0.0).0, vec![1]);
+        assert!(query(&idx, Point3::new(1.5, 0.0, 0.0), 0.0).0.is_empty());
+    }
+
+    #[test]
+    fn point_exactly_at_distance_r_is_included() {
+        // 3-4-5 triangle: distance is exactly 5 in f32 arithmetic.
+        let idx = BruteForce::build(&[Point3::new(3.0, 4.0, 0.0)]);
+        assert_eq!(query(&idx, Point3::default(), 5.0).0, vec![0]);
+    }
+
+    #[test]
+    fn negative_and_nan_radius_do_no_work() {
+        let idx = BruteForce::build(&line(5));
+        for r in [-1.0, f32::NAN] {
+            let (out, stats) = query(&idx, Point3::default(), r);
+            assert!(out.is_empty());
+            assert_eq!(stats.dist_sq_calls, 0);
+        }
+    }
+
+    #[test]
+    fn duplicates_return_both_indices_ascending() {
+        let p = Point3::new(2.0, 2.0, 2.0);
+        let idx = BruteForce::build(&[p, Point3::new(50.0, 0.0, 0.0), p]);
+        assert_eq!(query(&idx, p, 0.5).0, vec![0, 2]);
+    }
+
+    #[test]
+    fn output_sorted_ascending() {
+        let idx = BruteForce::build(&line(20));
+        let (out, _) = query(&idx, Point3::new(10.0, 0.0, 0.0), 5.0);
+        assert!(out.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(out, (5..=15).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn stale_output_is_cleared() {
+        let idx = BruteForce::build(&line(3));
+        let mut out = vec![99, 98];
+        let mut stats = QueryStats::default();
+        idx.radius_query(Point3::default(), 0.0, &mut out, &mut stats);
+        assert_eq!(out, vec![0]);
+    }
+
+    #[test]
+    fn exactly_n_calls_and_stats_accumulate() {
+        let idx = BruteForce::build(&line(7));
+        let mut out = Vec::new();
+        let mut stats = QueryStats::default();
+        idx.radius_query(Point3::default(), 1.0, &mut out, &mut stats);
+        assert_eq!(stats.dist_sq_calls, 7);
+        idx.radius_query(Point3::default(), 100.0, &mut out, &mut stats);
+        assert_eq!(stats.dist_sq_calls, 14);
+        assert_eq!(stats.nodes_or_cells_visited, 0);
+    }
+}

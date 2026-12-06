@@ -13,8 +13,6 @@ jobs:
   rust:
     name: Rust (fmt, clippy, test)
     runs-on: ubuntu-latest
-    # Skip until the Rust crate skeleton (Cargo.toml) is committed
-    if: hashFiles('Cargo.toml') != ''
     steps:
       - uses: actions/checkout@v4
 
@@ -34,28 +32,3 @@ jobs:
 
       - name: Run tests
         run: cargo test --all-targets
-
-  python:
-    name: Python (ruff, pytest)
-    runs-on: ubuntu-latest
-    # Skip until Python tooling (pyproject.toml) is committed
-    if: hashFiles('pyproject.toml') != ''
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Sync dependencies
-        run: uv sync --frozen
-
-      - name: Lint with ruff
-        run: uv run ruff check .
-
-      - name: Run pytest (if tests exist)
-        run: |
-          if [ -d tests ] && ls tests/test_*.py >/dev/null 2>&1; then
-            uv run pytest
-          else
-            echo "No Python tests found; skipping pytest."
-          fi
