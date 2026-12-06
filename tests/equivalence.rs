@@ -2,27 +2,8 @@
 //! oracle. The oracle is written here with its own arithmetic, so BruteForce
 //! is checked too and not compared with itself.
 
+use protein_pocket_analyzer::datagen::Rng;
 use protein_pocket_analyzer::{BruteForce, Point3, QueryStats, SpatialIndex};
-
-/// Deterministic xorshift64 PRNG (no external dependency).
-struct Rng(u64);
-
-impl Rng {
-    fn next_u64(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    /// Uniform in [lo, hi).
-    fn range(&mut self, lo: f32, hi: f32) -> f32 {
-        let u = (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
-        lo + u * (hi - lo)
-    }
-    fn point(&mut self, lo: f32, hi: f32) -> Point3 {
-        Point3::new(self.range(lo, hi), self.range(lo, hi), self.range(lo, hi))
-    }
-}
 
 fn uniform(n: usize, rng: &mut Rng) -> Vec<Point3> {
     (0..n).map(|_| rng.point(0.0, 60.0)).collect()
@@ -74,7 +55,7 @@ fn check_equivalent<I: SpatialIndex>(points: &[Point3], queries: &[Point3], radi
 }
 
 fn run_suite<I: SpatialIndex>() {
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Rng::new(0x9E37_79B9_7F4A_7C15);
     let radii = [0.0, 0.01, 1.0, 4.0, 6.5, 10.0, 1000.0];
     let sets = [
         uniform(300, &mut rng),
