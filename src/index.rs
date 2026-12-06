@@ -1,0 +1,83 @@
+//! The common interface of all spatial indices, and the shared work counters.
+
+use crate::point::{Point3, dist_sq};
+
+/// Algorithmic work done by queries. Counters accumulate; they are never reset
+/// by an index, so a harness can sum work over many queries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QueryStats {
+    /// Main work metric: number of point-to-point distance computations.
+    pub dist_sq_calls: u64,
+    /// Secondary metric: tree nodes or grid cells touched.
+    pub nodes_or_cells_visited: u64,
+}
+
+impl QueryStats {
+    /// The single shared counting helper: the only place `dist_sq_calls` is
+    /// incremented. Returns `dist_sq(a, b) <= r_sq` (inclusive boundary), so
+    /// every index uses the same arithmetic and the same boundary rule.
+    ///
+    /// Indices may prune cells/nodes with their own geometry, but pruning must
+    /// be conservative (never discard a region that could hold a hit); the final
+    /// accept/reject decision for a point always goes through here.
+    pub fn within(&mut self, a: Point3, b: Point3, r_sq: f32) -> bool {
+        self.dist_sq_calls += 1;
+        dist_sq(a, b) <= r_sq
+    }
+
+    /// Records one visited node or cell.
+    pub fn visit(&mut self) {
+        self.nodes_or_cells_visited += 1;
+    }
+}
+
+pub trait SpatialIndex {
+    /// Builds the index. Point `i` of `points` has atom index `i`.
+    fn build(points: &[Point3]) -> Self
+    where
+        Self: Sized;
+
+    /// Clears `out`, then fills it with the indices of all points `p` with
+    /// `dist(p, q) <= r`, sorted ascending. Work is added to `stats`.
+    /// A negative or NaN `r` yields an empty result.
+    fn radius_query(&self, q: Point3, r: f32, out: &mut Vec<u32>, stats: &mut QueryStats);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_is_zero() {
+        let s = QueryStats::default();
+        assert_eq!((s.dist_sq_calls, s.nodes_or_cells_visited), (0, 0));
+    }
+
+    #[test]
+    fn within_counts_each_call() {
+        let mut s = QueryStats::default();
+        let o = Point3::default();
+        let p = Point3::new(1.0, 0.0, 0.0);
+        s.within(o, p, 4.0);
+        s.within(o, p, 0.5);
+        assert_eq!(s.dist_sq_calls, 2);
+        assert_eq!(s.nodes_or_cells_visited, 0);
+    }
+
+    #[test]
+    fn within_boundary_is_inclusive() {
+        let mut s = QueryStats::default();
+        let o = Point3::default();
+        let p = Point3::new(3.0, 4.0, 0.0);
+        assert!(s.within(o, p, 25.0));
+        assert!(!s.within(o, p, 24.99));
+    }
+
+    #[test]
+    fn visit_counts_only_visits() {
+        let mut s = QueryStats::default();
+        s.visit();
+        s.visit();
+        assert_eq!((s.dist_sq_calls, s.nodes_or_cells_visited), (0, 2));
+    }
+}
