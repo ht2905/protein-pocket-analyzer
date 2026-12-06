@@ -85,3 +85,4 @@ data/synthetic/
 # Added by cargo
 
 /target
+results/
