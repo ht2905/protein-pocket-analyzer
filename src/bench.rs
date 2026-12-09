@@ -137,3 +137,110 @@ pub fn csv_row(index: &str, distribution: &str, r: &BenchResult) -> String {
         r.avg_neighbors()
     )
 }
+
+/// Header for the dynamic comparison. The first columns follow `CSV_HEADER`;
+/// the update columns are empty for static indices (UniformGrid has no
+/// insert/remove, it can only be rebuilt).
+pub const DYNAMIC_CSV_HEADER: &str = "index,distribution,n,radius,num_queries,build_ms,\
+avg_insert_us,avg_remove_us,dist_sq_calls,nodes_or_cells_visited,avg_neighbors,cell_size";
+
+/// HashGrid vs UniformGrid on the same data, queries and cell edge. Returns
+/// two CSV rows (`DYNAMIC_CSV_HEADER`). Both are verified against BruteForce.
+///
+/// HashGrid: build = `from_points` (median of `REPEATS`); avg insert = a fresh
+/// grid filled one point at a time; avg remove = removing every atom in id order.
+pub fn bench_dynamic_vs_static(
+    distribution: &str,
+    points: &[Point3],
+    queries: &[Point3],
+    radius: f32,
+    cell_size: f32,
+) -> Vec<String> {
+    use crate::grid::UniformGrid;
+    use crate::hashgrid::{DynamicIndex, HashGrid};
+
+    let n = points.len().max(1) as f64;
+    let mut builds = Vec::new();
+    for _ in 0..REPEATS {
+        let t = Instant::now();
+        black_box(HashGrid::from_points(black_box(points), cell_size));
+        builds.push(t.elapsed().as_secs_f64() * 1e3);
+    }
+    let mut g = HashGrid::new(cell_size);
+    let t = Instant::now();
+    for &p in points {
+        black_box(g.insert(p));
+    }
+    let insert_us = t.elapsed().as_secs_f64() * 1e6 / n;
+
+    // Query on a grid built from points, so ids equal atom indices.
+    let hg = HashGrid::from_points(points, cell_size);
+    let ug = UniformGrid::with_cell_size(points, cell_size);
+    let oracle = BruteForce::build(points);
+    let mut out = Vec::new();
+    let mut want = Vec::new();
+    let mut scratch = QueryStats::default();
+    let run = |idx: &dyn SpatialIndex, out: &mut Vec<u32>| {
+        let mut stats = QueryStats::default();
+        let mut hits = 0u64;
+        let t = Instant::now();
+        for &q in queries {
+            idx.radius_query(q, radius, out, &mut stats);
+            hits += out.len() as u64;
+        }
+        (stats, hits, t.elapsed().as_secs_f64() * 1e3)
+    };
+    let (hs, hh, _) = run(&hg, &mut out);
+    let (us, uh, _) = run(&ug, &mut out);
+    for &q in queries {
+        oracle.radius_query(q, radius, &mut want, &mut scratch);
+        hg.radius_query(q, radius, &mut out, &mut scratch);
+        assert_eq!(out, want, "HashGrid mismatch vs BruteForce");
+        ug.radius_query(q, radius, &mut out, &mut scratch);
+        assert_eq!(out, want, "UniformGrid mismatch vs BruteForce");
+    }
+
+    let mut ug_builds = Vec::new();
+    for _ in 0..REPEATS {
+        let t = Instant::now();
+        black_box(UniformGrid::with_cell_size(black_box(points), cell_size));
+        ug_builds.push(t.elapsed().as_secs_f64() * 1e3);
+    }
+
+    let mut h = hg;
+    let t = Instant::now();
+    for id in 0..points.len() as u32 {
+        black_box(h.remove(id));
+    }
+    let remove_us = t.elapsed().as_secs_f64() * 1e6 / n;
+
+    let nq = queries.len().max(1) as f64;
+    let row = |name: &str, build: f64, ins: String, rem: String, s: QueryStats, hits: u64| {
+        format!(
+            "{name},{distribution},{},{radius},{},{build:.4},{ins},{rem},{},{},{:.3},{cell_size}",
+            points.len(),
+            queries.len(),
+            s.dist_sq_calls,
+            s.nodes_or_cells_visited,
+            hits as f64 / nq
+        )
+    };
+    vec![
+        row(
+            "HashGrid",
+            median(&mut builds),
+            format!("{insert_us:.4}"),
+            format!("{remove_us:.4}"),
+            hs,
+            hh,
+        ),
+        row(
+            "UniformGrid",
+            median(&mut ug_builds),
+            String::new(),
+            String::new(),
+            us,
+            uh,
+        ),
+    ]
+}
