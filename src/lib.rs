@@ -15,5 +15,8 @@ pub use grid::UniformGrid;
 pub use hashgrid::{DynamicIndex, HashGrid};
 pub use index::{QueryStats, SpatialIndex};
 pub use kdtree::{KdTree, KdTreeConfig, SplitPolicy};
-pub use pdb::{Atom, PdbError, PdbOptions, load_pdb, parse_pdb};
+pub use pdb::{
+    Atom, PdbError, PdbOptions, load_pdb, load_structure, load_structure_with, parse_mmcif,
+    parse_mmcif_with, parse_pdb,
+};
 pub use point::Point3;

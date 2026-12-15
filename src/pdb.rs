@@ -4,7 +4,10 @@
 //! over the lines: O(L) time for L lines, O(A) space for the A kept atoms.
 
 use crate::point::Point3;
+use flate2::read::GzDecoder;
 use std::fmt;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Cursor, Read};
 use std::path::Path;
 
 /// One atom record. `pos` is in Angstroms.
@@ -122,6 +125,309 @@ pub fn load_pdb(path: impl AsRef<Path>) -> Result<Vec<Atom>, PdbError> {
 pub fn load_pdb_with(path: impl AsRef<Path>, opts: PdbOptions) -> Result<Vec<Atom>, PdbError> {
     let text = std::fs::read_to_string(path)?;
     parse_pdb_with(&text, opts)
+}
+
+/// Parses an mmCIF string with default options.
+pub fn parse_mmcif(text: &str) -> Result<Vec<Atom>, PdbError> {
+    parse_mmcif_with(text, PdbOptions::default())
+}
+
+/// Parses an mmCIF string (first model only, keeping file order).
+pub fn parse_mmcif_with(text: &str, opts: PdbOptions) -> Result<Vec<Atom>, PdbError> {
+    parse_mmcif_reader(Cursor::new(text.as_bytes()), opts)
+}
+
+/// Loads either a `.pdb` or `.cif`/`.mmcif` structure (optionally `.gz` compressed)
+/// using default `PdbOptions`.
+pub fn load_structure(path: impl AsRef<Path>) -> Result<Vec<Atom>, PdbError> {
+    load_structure_with(path, PdbOptions::default())
+}
+
+/// Loads either a `.pdb` or `.cif`/`.mmcif` structure (optionally `.gz` compressed).
+pub fn load_structure_with(
+    path: impl AsRef<Path>,
+    opts: PdbOptions,
+) -> Result<Vec<Atom>, PdbError> {
+    let path = path.as_ref();
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let is_gz = name.ends_with(".gz");
+    let stem = name.strip_suffix(".gz").unwrap_or(&name);
+    let is_cif = stem.ends_with(".cif") || stem.ends_with(".mmcif");
+
+    let file = File::open(path)?;
+    if is_cif {
+        if is_gz {
+            parse_mmcif_reader(BufReader::new(GzDecoder::new(file)), opts)
+        } else {
+            parse_mmcif_reader(BufReader::new(file), opts)
+        }
+    } else if is_gz {
+        let mut text = String::new();
+        GzDecoder::new(file).read_to_string(&mut text)?;
+        parse_pdb_with(&text, opts)
+    } else {
+        let mut text = String::new();
+        BufReader::new(file).read_to_string(&mut text)?;
+        parse_pdb_with(&text, opts)
+    }
+}
+
+#[derive(Default)]
+struct AtomSiteCols {
+    group_pdb: Option<usize>,
+    cartn_x: Option<usize>,
+    cartn_y: Option<usize>,
+    cartn_z: Option<usize>,
+    label_alt_id: Option<usize>,
+    label_comp_id: Option<usize>,
+    auth_comp_id: Option<usize>,
+    label_atom_id: Option<usize>,
+    auth_atom_id: Option<usize>,
+    label_asym_id: Option<usize>,
+    auth_asym_id: Option<usize>,
+    auth_seq_id: Option<usize>,
+    label_seq_id: Option<usize>,
+    type_symbol: Option<usize>,
+    model_num: Option<usize>,
+    num_cols: usize,
+}
+
+impl AtomSiteCols {
+    fn register(&mut self, header: &str) {
+        let idx = self.num_cols;
+        self.num_cols += 1;
+        match header {
+            "_atom_site.group_PDB" => self.group_pdb = Some(idx),
+            "_atom_site.Cartn_x" => self.cartn_x = Some(idx),
+            "_atom_site.Cartn_y" => self.cartn_y = Some(idx),
+            "_atom_site.Cartn_z" => self.cartn_z = Some(idx),
+            "_atom_site.label_alt_id" => self.label_alt_id = Some(idx),
+            "_atom_site.label_comp_id" => self.label_comp_id = Some(idx),
+            "_atom_site.auth_comp_id" => self.auth_comp_id = Some(idx),
+            "_atom_site.label_atom_id" => self.label_atom_id = Some(idx),
+            "_atom_site.auth_atom_id" => self.auth_atom_id = Some(idx),
+            "_atom_site.label_asym_id" => self.label_asym_id = Some(idx),
+            "_atom_site.auth_asym_id" => self.auth_asym_id = Some(idx),
+            "_atom_site.auth_seq_id" => self.auth_seq_id = Some(idx),
+            "_atom_site.label_seq_id" => self.label_seq_id = Some(idx),
+            "_atom_site.type_symbol" => self.type_symbol = Some(idx),
+            "_atom_site.pdbx_PDB_model_num" => self.model_num = Some(idx),
+            _ => {}
+        }
+    }
+}
+
+/// Splits an mmCIF data line into byte ranges `(start, end)`, stripping outer `'...'` or `"..."` quotes.
+fn split_mmcif_tokens(line: &str, out: &mut Vec<(usize, usize)>) {
+    out.clear();
+    let bytes = line.as_bytes();
+    let n = bytes.len();
+    let mut i = 0;
+    while i < n {
+        while i < n && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= n {
+            break;
+        }
+        let b = bytes[i];
+        if b == b'#' {
+            break;
+        }
+        if b == b'\'' || b == b'"' {
+            let quote = b;
+            i += 1;
+            let start = i;
+            while i < n && bytes[i] != quote {
+                i += 1;
+            }
+            out.push((start, i));
+            if i < n {
+                i += 1;
+            }
+        } else {
+            let start = i;
+            while i < n && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            out.push((start, i));
+        }
+    }
+}
+
+/// Streams an mmCIF `_atom_site` loop from a `BufRead` without loading the
+/// entire file into memory. Keeps the first model only.
+pub fn parse_mmcif_reader<R: BufRead>(
+    mut reader: R,
+    opts: PdbOptions,
+) -> Result<Vec<Atom>, PdbError> {
+    let mut atoms = Vec::new();
+    let mut line = String::new();
+    let mut line_no = 0usize;
+    let mut in_loop = false;
+    let mut in_atom_site_headers = false;
+    let mut in_atom_site_rows = false;
+    let mut cols = AtomSiteCols::default();
+    let mut spans: Vec<(usize, usize)> = Vec::with_capacity(24);
+    let mut first_model: Option<String> = None;
+
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
+        line_no += 1;
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            if in_atom_site_rows && trimmed.starts_with('#') {
+                break;
+            }
+            continue;
+        }
+
+        if !in_atom_site_rows {
+            if trimmed == "loop_" {
+                in_loop = true;
+                in_atom_site_headers = false;
+                cols = AtomSiteCols::default();
+                continue;
+            }
+            if in_loop && trimmed.starts_with("_atom_site.") {
+                in_atom_site_headers = true;
+                let header = trimmed.split_whitespace().next().unwrap_or(trimmed);
+                cols.register(header);
+                continue;
+            }
+            if in_atom_site_headers {
+                if trimmed.starts_with('_') {
+                    // Different loop category before data started.
+                    in_atom_site_headers = false;
+                    in_loop = false;
+                    continue;
+                }
+                in_atom_site_headers = false;
+                in_atom_site_rows = true;
+            } else {
+                if trimmed.starts_with('_') {
+                    in_loop = false;
+                }
+                continue;
+            }
+        }
+
+        // End of the _atom_site loop block.
+        if trimmed == "loop_"
+            || trimmed.starts_with('_')
+            || trimmed.starts_with("data_")
+            || trimmed.starts_with("save_")
+            || trimmed == "stop_"
+        {
+            break;
+        }
+
+        split_mmcif_tokens(trimmed, &mut spans);
+        if spans.len() < cols.num_cols {
+            continue;
+        }
+        let tok = |i: usize| -> &str {
+            let (s, e) = spans[i];
+            &trimmed[s..e]
+        };
+
+        let group = cols.group_pdb.map(tok).unwrap_or("");
+        let is_het = match group {
+            "ATOM" => false,
+            "HETATM" => true,
+            _ => continue,
+        };
+
+        if let Some(m_idx) = cols.model_num {
+            let model = tok(m_idx);
+            if model != "." && model != "?" {
+                match &first_model {
+                    Some(fm) if fm != model => break,
+                    None => first_model = Some(model.to_string()),
+                    _ => {}
+                }
+            }
+        }
+
+        if let Some(alt_idx) = cols.label_alt_id {
+            let alt = tok(alt_idx);
+            if alt != "." && alt != "?" && alt != "A" {
+                continue;
+            }
+        }
+
+        let parse_coord = |idx: Option<usize>, field: &'static str| -> Result<f32, PdbError> {
+            let raw = idx
+                .filter(|&i| i < spans.len())
+                .map(tok)
+                .ok_or(PdbError::BadField {
+                    line: line_no,
+                    field,
+                })?;
+            raw.parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or(PdbError::BadField {
+                    line: line_no,
+                    field,
+                })
+        };
+
+        let x = parse_coord(cols.cartn_x, "Cartn_x")?;
+        let y = parse_coord(cols.cartn_y, "Cartn_y")?;
+        let z = parse_coord(cols.cartn_z, "Cartn_z")?;
+
+        let seq_str = cols
+            .auth_seq_id
+            .or(cols.label_seq_id)
+            .map(tok)
+            .unwrap_or(".");
+        let res_seq = if seq_str == "." || seq_str == "?" {
+            0
+        } else {
+            seq_str.parse::<i32>().map_err(|_| PdbError::BadField {
+                line: line_no,
+                field: "auth_seq_id",
+            })?
+        };
+
+        let pick = |primary: Option<usize>, fallback: Option<usize>| -> String {
+            for idx in [primary, fallback].into_iter().flatten() {
+                let s = tok(idx);
+                if s != "." && s != "?" {
+                    return s.to_string();
+                }
+            }
+            String::new()
+        };
+
+        let name = pick(cols.auth_atom_id, cols.label_atom_id);
+        let res_name = pick(cols.auth_comp_id, cols.label_comp_id);
+        let chain_str = pick(cols.auth_asym_id, cols.label_asym_id);
+        let chain = chain_str.chars().next().unwrap_or(' ');
+        let element = pick(cols.type_symbol, None);
+
+        let atom = Atom {
+            name,
+            res_name,
+            chain,
+            res_seq,
+            element,
+            pos: Point3::new(x, y, z),
+        };
+        if keep(&atom, is_het, opts) {
+            atoms.push(atom);
+        }
+    }
+
+    Ok(atoms)
 }
 
 /// Positions only, in atom order, ready for `SpatialIndex::build`.
@@ -343,5 +649,63 @@ mod tests {
         let line = &rec("ATOM", " CA ", ' ', "ALA", 1, (1.0, 2.0, 3.0))[..54];
         let atoms = parse_pdb(line).unwrap();
         assert_eq!(atoms[0].element, "");
+    }
+
+    #[test]
+    fn mmcif_parses_quoted_names_alt_loc_water_and_first_model() {
+        let cif = "\
+data_TEST
+loop_
+_atom_site.group_PDB
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.auth_seq_id
+_atom_site.auth_asym_id
+_atom_site.pdbx_PDB_model_num
+ATOM   O  \"O5'\" . U   A -65.530 47.930 -57.034 5 AA 1
+ATOM   C  CA    A ALA A  1.000  2.000   3.000  6 AA 1
+ATOM   C  CA    B ALA A  9.000  9.000   9.000  6 AA 1
+HETATM C  LIG   . LIG B 10.000 11.000 12.000 100 B 1
+HETATM O  O     . HOH C 20.000 21.000 22.000 200 C 1
+ATOM   C  CA    . GLY A  0.000  0.000   0.000  1 AA 2
+#
+";
+        let atoms = parse_mmcif(cif).unwrap();
+        assert_eq!(atoms.len(), 3);
+        assert_eq!(atoms[0].name, "O5'");
+        assert_eq!(atoms[0].res_name, "U");
+        assert_eq!(atoms[0].res_seq, 5);
+        assert_eq!(atoms[0].chain, 'A');
+        assert_eq!(atoms[0].element, "O");
+        assert_eq!(atoms[1].pos, Point3::new(1.0, 2.0, 3.0));
+        assert_eq!(atoms[2].res_name, "LIG");
+
+        let all = parse_mmcif_with(cif, PdbOptions::all()).unwrap();
+        assert_eq!(all.len(), 4);
+    }
+
+    #[test]
+    fn mmcif_malformed_coord_returns_bad_field() {
+        let cif = "\
+loop_
+_atom_site.group_PDB
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+ATOM NaN 2.0 3.0
+";
+        assert!(matches!(
+            parse_mmcif(cif),
+            Err(PdbError::BadField {
+                field: "Cartn_x",
+                ..
+            })
+        ));
     }
 }
