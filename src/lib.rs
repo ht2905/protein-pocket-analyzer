@@ -2,6 +2,7 @@
 
 pub mod bench;
 pub mod brute;
+pub mod contact_graph;
 pub mod datagen;
 pub mod grid;
 pub mod hashgrid;
@@ -11,6 +12,7 @@ pub mod pdb;
 pub mod point;
 
 pub use brute::BruteForce;
+pub use contact_graph::{ContactGraphSummary, Dsu, build_contact_graph};
 pub use grid::UniformGrid;
 pub use hashgrid::{DynamicIndex, HashGrid};
 pub use index::{QueryStats, SpatialIndex};
