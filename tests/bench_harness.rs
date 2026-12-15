@@ -1,8 +1,12 @@
 use protein_pocket_analyzer::bench::{
-    BenchResult, CSV_HEADER, bench_index, bench_index_opts, csv_row,
+    BenchResult, CSV_HEADER, bench_index, bench_index_opts, bench_index_with, csv_row,
 };
-use protein_pocket_analyzer::datagen::{Rng, clustered_points, random_queries, uniform_points};
-use protein_pocket_analyzer::{BruteForce, Point3, QueryStats, SpatialIndex};
+use protein_pocket_analyzer::datagen::{
+    Rng, clustered_points, needle_points, random_queries, uniform_points,
+};
+use protein_pocket_analyzer::{
+    BruteForce, KdTree, KdTreeConfig, Point3, QueryStats, SpatialIndex, SplitPolicy,
+};
 
 /// Deliberately wrong: drops the last hit.
 struct Broken(BruteForce);
@@ -25,6 +29,9 @@ fn generators_are_deterministic() {
     let c = clustered_points(200, 4, &mut Rng::new(7));
     let d = clustered_points(200, 4, &mut Rng::new(7));
     assert_eq!(c, d);
+    let e = needle_points(200, &mut Rng::new(7));
+    let f = needle_points(200, &mut Rng::new(7));
+    assert_eq!(e, f);
     assert_ne!(a, uniform_points(200, &mut Rng::new(8)));
 }
 
@@ -73,4 +80,18 @@ fn empty_inputs_do_not_panic() {
     let qs = random_queries(&[], 3, &mut Rng::new(1));
     let res = bench_index::<BruteForce>(&[], &qs, 4.0);
     assert_eq!(res.total_neighbors, 0);
+}
+
+#[test]
+fn bench_index_with_kdtree_verifies_against_oracle() {
+    let mut rng = Rng::new(11);
+    let pts = needle_points(400, &mut rng);
+    let qs = random_queries(&pts, 25, &mut rng);
+    let cfg = KdTreeConfig {
+        split_policy: SplitPolicy::LongestSpread,
+        leaf_capacity: 8,
+    };
+    let res = bench_index_with(|p| KdTree::with_config(p, cfg), &pts, &qs, 4.0, true);
+    assert_eq!(res.n, 400);
+    assert_eq!(res.num_queries, 25);
 }

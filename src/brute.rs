@@ -10,6 +10,25 @@ pub struct BruteForce {
     points: Vec<Point3>,
 }
 
+impl BruteForce {
+    /// Exact k-NN oracle: clears `out`, then fills it with the `k` nearest atom
+    /// indices to `q`, ordered by ascending `(dist_sq, atom_idx)` via `f32::total_cmp`.
+    pub fn knn_query(&self, q: Point3, k: usize, out: &mut Vec<u32>, stats: &mut QueryStats) {
+        out.clear();
+        if k == 0 || self.points.is_empty() || q.x.is_nan() || q.y.is_nan() || q.z.is_nan() {
+            return;
+        }
+        let mut scored: Vec<(f32, u32)> = self
+            .points
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| (stats.dist_sq(p, q), i as u32))
+            .collect();
+        scored.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        out.extend(scored.into_iter().take(k).map(|(_, idx)| idx));
+    }
+}
+
 impl SpatialIndex for BruteForce {
     fn build(points: &[Point3]) -> Self {
         assert!(
@@ -126,5 +145,35 @@ mod tests {
         idx.radius_query(Point3::default(), 100.0, &mut out, &mut stats);
         assert_eq!(stats.dist_sq_calls, 14);
         assert_eq!(stats.nodes_or_cells_visited, 0);
+    }
+
+    #[test]
+    fn knn_query_handles_edges_and_tie_breaking() {
+        let empty = BruteForce::build(&[]);
+        let mut out = vec![42];
+        let mut stats = QueryStats::default();
+        empty.knn_query(Point3::default(), 3, &mut out, &mut stats);
+        assert!(out.is_empty());
+        assert_eq!(stats.dist_sq_calls, 0);
+
+        // Two equidistant points at indices 0 and 2, plus closer index 1.
+        let pts = [
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(-2.0, 0.0, 0.0),
+        ];
+        let idx = BruteForce::build(&pts);
+        idx.knn_query(Point3::default(), 0, &mut out, &mut stats);
+        assert!(out.is_empty());
+
+        idx.knn_query(Point3::default(), 2, &mut out, &mut stats);
+        assert_eq!(out, vec![1, 0]);
+        assert_eq!(stats.dist_sq_calls, 3);
+
+        idx.knn_query(Point3::default(), 10, &mut out, &mut stats);
+        assert_eq!(out, vec![1, 0, 2]);
+
+        idx.knn_query(Point3::new(f32::NAN, 0.0, 0.0), 2, &mut out, &mut stats);
+        assert!(out.is_empty());
     }
 }

@@ -6,6 +6,7 @@ pub mod datagen;
 pub mod grid;
 pub mod hashgrid;
 pub mod index;
+pub mod kdtree;
 pub mod pdb;
 pub mod point;
 
@@ -13,5 +14,6 @@ pub use brute::BruteForce;
 pub use grid::UniformGrid;
 pub use hashgrid::{DynamicIndex, HashGrid};
 pub use index::{QueryStats, SpatialIndex};
+pub use kdtree::{KdTree, KdTreeConfig, SplitPolicy};
 pub use pdb::{Atom, PdbError, PdbOptions, load_pdb, parse_pdb};
 pub use point::Point3;

@@ -84,6 +84,28 @@ pub fn clustered_points(n: usize, num_clusters: usize, rng: &mut Rng) -> Vec<Poi
         .collect()
 }
 
+/// Aspect ratio of the synthetic elongated needle dataset (`100:1:1`).
+const NEEDLE_ASPECT: f32 = 100.0;
+
+/// `n` points uniform in an elongated `100:1:1` rod at `DENSITY`.
+/// Strong anisotropy exercises `SplitPolicy::LongestSpread` vs `Cyclic`.
+pub fn needle_points(n: usize, rng: &mut Rng) -> Vec<Point3> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let width = ((n as f32 / DENSITY) / NEEDLE_ASPECT).cbrt();
+    let length = NEEDLE_ASPECT * width;
+    (0..n)
+        .map(|_| {
+            Point3::new(
+                rng.range(0.0, length),
+                rng.range(0.0, width),
+                rng.range(0.0, width),
+            )
+        })
+        .collect()
+}
+
 /// `count` query points: alternately uniform in the bounding box of `points`
 /// and a dataset point with small jitter. The second kind keeps queries inside
 /// dense regions of clustered data, where empty-space queries would understate
