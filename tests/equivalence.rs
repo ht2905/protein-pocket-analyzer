@@ -2,8 +2,10 @@
 //! oracle. The oracle is written here with its own arithmetic, so BruteForce
 //! is checked too and not compared with itself.
 
-use protein_pocket_analyzer::datagen::Rng;
-use protein_pocket_analyzer::{BruteForce, Point3, QueryStats, SpatialIndex, UniformGrid};
+use protein_pocket_analyzer::datagen::{Rng, needle_points};
+use protein_pocket_analyzer::{
+    BruteForce, KdTree, KdTreeConfig, Point3, QueryStats, SpatialIndex, SplitPolicy, UniformGrid,
+};
 
 fn uniform(n: usize, rng: &mut Rng) -> Vec<Point3> {
     (0..n).map(|_| rng.point(0.0, 60.0)).collect()
@@ -211,4 +213,139 @@ fn grid_pruning_saves_work() {
     assert!(pruned.dist_sq_calls < base.dist_sq_calls);
     // Not just "less": the grid must do a small fraction of the brute work.
     assert!(pruned.dist_sq_calls * 10 < base.dist_sq_calls);
+}
+
+#[test]
+fn kdtree_default_matches_oracle() {
+    run_suite(&KdTree::build);
+}
+
+#[test]
+fn kdtree_configs_match_oracle() {
+    let mut rng = Rng::new(0xBEEF_CAFE);
+    let sets = [
+        uniform(350, &mut rng),
+        clustered(350, &mut rng),
+        needle_points(350, &mut rng),
+        duplicate_heavy(120, &mut rng),
+    ];
+    for points in &sets {
+        let mut queries: Vec<Point3> = points.iter().step_by(11).copied().collect();
+        queries.extend((0..10).map(|_| rng.point(0.0, 100.0)));
+        queries.push(Point3::new(1e4, -1e4, 1e4));
+        for policy in [SplitPolicy::Cyclic, SplitPolicy::LongestSpread] {
+            for cap in [1, 4, 16, 64] {
+                let cfg = KdTreeConfig {
+                    split_policy: policy,
+                    leaf_capacity: cap,
+                };
+                let build = |p: &[Point3]| KdTree::with_config(p, cfg);
+                check_equivalent(&build, points, &queries, &[0.0, 1.0, 4.0, 6.5]);
+            }
+        }
+    }
+}
+
+#[test]
+fn kdtree_boundaries_empty_and_single() {
+    let (mut out, mut stats) = (vec![7], QueryStats::default());
+    let empty = KdTree::build(&[]);
+    empty.radius_query(Point3::default(), 10.0, &mut out, &mut stats);
+    assert!(out.is_empty());
+    assert_eq!(stats, QueryStats::default());
+
+    let p = Point3::new(-3.0, 2.0, 100.0);
+    let one = KdTree::build(&[p]);
+    one.radius_query(p, 0.0, &mut out, &mut stats);
+    assert_eq!(out, vec![0]);
+    for r in [-1.0, f32::NAN] {
+        one.radius_query(p, r, &mut out, &mut stats);
+        assert!(out.is_empty());
+    }
+
+    // 3-4-5 triangle: exact distance r = 5.0 is included.
+    let two = [Point3::new(3.0, 4.0, 0.0), Point3::default()];
+    let tree = KdTree::with_config(
+        &two,
+        KdTreeConfig {
+            split_policy: SplitPolicy::Cyclic,
+            leaf_capacity: 1,
+        },
+    );
+    tree.radius_query(Point3::default(), 5.0, &mut out, &mut stats);
+    assert_eq!(out, vec![0, 1]);
+}
+
+#[test]
+fn kdtree_pruning_saves_work_and_longest_spread_beats_cyclic_on_needle() {
+    let mut rng = Rng::new(2025);
+    let points = uniform(20_000, &mut rng);
+    let queries: Vec<Point3> = points.iter().step_by(200).copied().collect();
+    let tree = KdTree::build(&points);
+    let brute = BruteForce::build(&points);
+    let (mut out, mut kd_stats, mut bf_stats) =
+        (Vec::new(), QueryStats::default(), QueryStats::default());
+    for &q in &queries {
+        tree.radius_query(q, 4.0, &mut out, &mut kd_stats);
+        let hits = out.clone();
+        brute.radius_query(q, 4.0, &mut out, &mut bf_stats);
+        assert_eq!(out, hits);
+    }
+    assert!(kd_stats.dist_sq_calls * 10 < bf_stats.dist_sq_calls);
+
+    let needle = needle_points(10_000, &mut Rng::new(99));
+    let n_queries: Vec<Point3> = needle.iter().step_by(100).copied().collect();
+    let cyclic = KdTree::with_config(
+        &needle,
+        KdTreeConfig {
+            split_policy: SplitPolicy::Cyclic,
+            leaf_capacity: 16,
+        },
+    );
+    let spread = KdTree::with_config(
+        &needle,
+        KdTreeConfig {
+            split_policy: SplitPolicy::LongestSpread,
+            leaf_capacity: 16,
+        },
+    );
+    let (mut cyc_stats, mut spr_stats) = (QueryStats::default(), QueryStats::default());
+    for &q in &n_queries {
+        cyclic.radius_query(q, 4.0, &mut out, &mut cyc_stats);
+        spread.radius_query(q, 4.0, &mut out, &mut spr_stats);
+    }
+    assert!(spr_stats.nodes_or_cells_visited < cyc_stats.nodes_or_cells_visited);
+    assert!(spr_stats.dist_sq_calls < cyc_stats.dist_sq_calls);
+}
+
+#[test]
+fn kdtree_knn_matches_brute_force_oracle() {
+    let mut rng = Rng::new(0x1234_5678);
+    let sets = [
+        uniform(300, &mut rng),
+        clustered(300, &mut rng),
+        needle_points(300, &mut rng),
+        duplicate_heavy(120, &mut rng),
+    ];
+    for points in &sets {
+        let oracle = BruteForce::build(points);
+        let tree = KdTree::with_config(
+            points,
+            KdTreeConfig {
+                split_policy: SplitPolicy::LongestSpread,
+                leaf_capacity: 4,
+            },
+        );
+        let mut queries: Vec<Point3> = points.iter().step_by(17).copied().collect();
+        queries.extend((0..8).map(|_| rng.point(-20.0, 120.0)));
+        let (mut got, mut want) = (Vec::new(), Vec::new());
+        let mut scratch = QueryStats::default();
+        for &q in &queries {
+            for &k in &[0, 1, 5, 16, 500] {
+                tree.knn_query(q, k, &mut got, &mut scratch);
+                oracle.knn_query(q, k, &mut want, &mut scratch);
+                assert_eq!(got, want, "k={k} q={q:?}");
+            }
+        }
+    }
 }

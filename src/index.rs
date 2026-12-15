@@ -13,6 +13,13 @@ pub struct QueryStats {
 }
 
 impl QueryStats {
+    /// Computes squared Euclidean distance and increments `dist_sq_calls`.
+    /// Every distance evaluation in an index should go through here or `within`.
+    pub fn dist_sq(&mut self, a: Point3, b: Point3) -> f32 {
+        self.dist_sq_calls += 1;
+        dist_sq(a, b)
+    }
+
     /// The single shared counting helper: the only place `dist_sq_calls` is
     /// incremented. Returns `dist_sq(a, b) <= r_sq` (inclusive boundary), so
     /// every index uses the same arithmetic and the same boundary rule.
@@ -21,8 +28,7 @@ impl QueryStats {
     /// be conservative (never discard a region that could hold a hit); the final
     /// accept/reject decision for a point always goes through here.
     pub fn within(&mut self, a: Point3, b: Point3, r_sq: f32) -> bool {
-        self.dist_sq_calls += 1;
-        dist_sq(a, b) <= r_sq
+        self.dist_sq(a, b) <= r_sq
     }
 
     /// Records one visited node or cell.
@@ -79,5 +85,14 @@ mod tests {
         s.visit();
         s.visit();
         assert_eq!((s.dist_sq_calls, s.nodes_or_cells_visited), (0, 2));
+    }
+
+    #[test]
+    fn dist_sq_counts_and_matches_geometry() {
+        let mut s = QueryStats::default();
+        let a = Point3::default();
+        let b = Point3::new(3.0, 4.0, 0.0);
+        assert_eq!(s.dist_sq(a, b), 25.0);
+        assert_eq!(s.dist_sq_calls, 1);
     }
 }

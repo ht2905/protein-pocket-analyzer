@@ -64,9 +64,21 @@ pub fn bench_index_opts<I: SpatialIndex>(
     radius: f32,
     verify: bool,
 ) -> BenchResult {
+    bench_index_with(I::build, points, queries, radius, verify)
+}
+
+/// Like `bench_index_opts`, but accepts a custom builder closure (e.g.
+/// `KdTree::with_config` or `UniformGrid::with_cell_size`).
+pub fn bench_index_with<I: SpatialIndex, F: Fn(&[Point3]) -> I>(
+    build: F,
+    points: &[Point3],
+    queries: &[Point3],
+    radius: f32,
+    verify: bool,
+) -> BenchResult {
     let mut out = Vec::new();
     {
-        let warm = I::build(points);
+        let warm = build(points);
         let mut stats = QueryStats::default();
         for &q in queries {
             warm.radius_query(q, radius, &mut out, &mut stats);
@@ -81,7 +93,7 @@ pub fn bench_index_opts<I: SpatialIndex>(
     let mut last = None;
     for _ in 0..REPEATS {
         let t = Instant::now();
-        let idx = black_box(I::build(black_box(points)));
+        let idx = black_box(build(black_box(points)));
         builds.push(t.elapsed().as_secs_f64() * 1e3);
 
         stats = QueryStats::default();
@@ -119,6 +131,111 @@ pub fn bench_index_opts<I: SpatialIndex>(
         stats,
         total_neighbors,
     }
+}
+
+/// Summary of a k-NN benchmark run (Stages 2-5).
+pub struct KnnBenchResult {
+    pub n: usize,
+    pub num_queries: usize,
+    pub k: usize,
+    pub build_ms: f64,
+    pub query_ms: f64,
+    pub stats: QueryStats,
+}
+
+fn bench_knn_inner<T, B, Q>(
+    build: B,
+    query: Q,
+    points: &[Point3],
+    queries: &[Point3],
+    k: usize,
+    verify: bool,
+) -> KnnBenchResult
+where
+    B: Fn(&[Point3]) -> T,
+    Q: Fn(&T, Point3, usize, &mut Vec<u32>, &mut QueryStats),
+{
+    let mut out = Vec::new();
+    {
+        let warm = build(points);
+        let mut stats = QueryStats::default();
+        for &q in queries {
+            query(&warm, q, k, &mut out, &mut stats);
+        }
+        black_box(&out);
+    }
+
+    let mut builds = Vec::with_capacity(REPEATS);
+    let mut query_times = Vec::with_capacity(REPEATS);
+    let mut stats = QueryStats::default();
+    let mut last = None;
+    for _ in 0..REPEATS {
+        let t = Instant::now();
+        let idx = black_box(build(black_box(points)));
+        builds.push(t.elapsed().as_secs_f64() * 1e3);
+
+        stats = QueryStats::default();
+        let t = Instant::now();
+        for &q in queries {
+            query(&idx, q, k, &mut out, &mut stats);
+        }
+        query_times.push(t.elapsed().as_secs_f64() * 1e3);
+        black_box(&out);
+        last = Some(idx);
+    }
+
+    if verify && let Some(idx) = last {
+        let oracle = BruteForce::build(points);
+        let (mut got, mut want) = (Vec::new(), Vec::new());
+        let mut scratch = QueryStats::default();
+        for (i, &q) in queries.iter().enumerate() {
+            query(&idx, q, k, &mut got, &mut scratch);
+            oracle.knn_query(q, k, &mut want, &mut scratch);
+            assert_eq!(
+                got, want,
+                "k-NN mismatch vs BruteForce: query #{i} q={q:?} k={k}"
+            );
+        }
+    }
+
+    KnnBenchResult {
+        n: points.len(),
+        num_queries: queries.len(),
+        k,
+        build_ms: median(&mut builds),
+        query_ms: median(&mut query_times),
+        stats,
+    }
+}
+
+/// Benchmarks `KdTree::knn_query` and optionally verifies against `BruteForce::knn_query`.
+pub fn bench_knn_with<F: Fn(&[Point3]) -> crate::kdtree::KdTree>(
+    build: F,
+    points: &[Point3],
+    queries: &[Point3],
+    k: usize,
+    verify: bool,
+) -> KnnBenchResult {
+    bench_knn_inner(
+        build,
+        |idx, q, k, out, stats| idx.knn_query(q, k, out, stats),
+        points,
+        queries,
+        k,
+        verify,
+    )
+}
+
+/// Benchmarks `BruteForce::knn_query` as the k-NN baseline.
+pub fn bench_brute_knn(points: &[Point3], queries: &[Point3], k: usize) -> KnnBenchResult {
+    bench_knn_inner(
+        BruteForce::build,
+        |idx, q, k, out, stats| idx.knn_query(q, k, out, stats),
+        points,
+        queries,
+        k,
+        false,
+    )
 }
 
 /// One CSV line matching `CSV_HEADER`. Names must not contain commas.

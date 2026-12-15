@@ -5,25 +5,42 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use protein_pocket_analyzer::bench::{BenchResult, CSV_HEADER, bench_index_opts, csv_row};
+use protein_pocket_analyzer::bench::{
+    BenchResult, CSV_HEADER, bench_index_opts, bench_index_with, csv_row,
+};
 use protein_pocket_analyzer::datagen::{Rng, clustered_points, random_queries, uniform_points};
-use protein_pocket_analyzer::{BruteForce, Point3};
+use protein_pocket_analyzer::{BruteForce, KdTree, Point3, UniformGrid};
 
 const SEED: u64 = 0x5EED_1234_ABCD_0001;
 const NUM_CLUSTERS: usize = 8;
 
-/// Runs every index on identical inputs. Adding UniformGrid / KdTree later
-/// is one line each.
+/// Runs every index on identical inputs.
 fn run_all(
     points: &[Point3],
     queries: &[Point3],
     r: f32,
     verify: bool,
 ) -> Vec<(&'static str, BenchResult)> {
-    vec![(
-        "BruteForce",
-        bench_index_opts::<BruteForce>(points, queries, r, verify),
-    )]
+    vec![
+        (
+            "BruteForce",
+            bench_index_opts::<BruteForce>(points, queries, r, verify),
+        ),
+        (
+            "UniformGrid",
+            bench_index_with(
+                |p| UniformGrid::with_cell_size(p, r),
+                points,
+                queries,
+                r,
+                verify,
+            ),
+        ),
+        (
+            "KdTree",
+            bench_index_opts::<KdTree>(points, queries, r, verify),
+        ),
+    ]
 }
 
 fn main() {
