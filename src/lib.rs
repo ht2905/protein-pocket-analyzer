@@ -4,6 +4,7 @@ pub mod bench;
 pub mod brute;
 pub mod contact_graph;
 pub mod datagen;
+pub mod dynamic_kdtree;
 pub mod grid;
 pub mod hashgrid;
 pub mod index;
@@ -13,6 +14,7 @@ pub mod point;
 
 pub use brute::BruteForce;
 pub use contact_graph::{ContactGraphSummary, Dsu, build_contact_graph};
+pub use dynamic_kdtree::{DEFAULT_REBUILD_RATIO, DynamicKdTree};
 pub use grid::UniformGrid;
 pub use hashgrid::{DynamicIndex, HashGrid};
 pub use index::{QueryStats, SpatialIndex};
