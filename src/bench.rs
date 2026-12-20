@@ -261,11 +261,11 @@ pub fn csv_row(index: &str, distribution: &str, r: &BenchResult) -> String {
 pub const DYNAMIC_CSV_HEADER: &str = "index,distribution,n,radius,num_queries,build_ms,\
 avg_insert_us,avg_remove_us,dist_sq_calls,nodes_or_cells_visited,avg_neighbors,cell_size";
 
-/// HashGrid vs UniformGrid on the same data, queries and cell edge. Returns
-/// two CSV rows (`DYNAMIC_CSV_HEADER`). Both are verified against BruteForce.
+/// HashGrid vs UniformGrid vs DynamicKdTree on the same data, queries and cell edge.
+/// Returns three CSV rows (`DYNAMIC_CSV_HEADER`). All are verified against BruteForce.
 ///
-/// HashGrid: build = `from_points` (median of `REPEATS`); avg insert = a fresh
-/// grid filled one point at a time; avg remove = removing every atom in id order.
+/// Dynamic indices: build = `from_points` (median of `REPEATS`); avg insert = a fresh
+/// index filled one point at a time; avg remove = removing every atom in id order.
 pub fn bench_dynamic_vs_static(
     distribution: &str,
     points: &[Point3],
@@ -273,6 +273,7 @@ pub fn bench_dynamic_vs_static(
     radius: f32,
     cell_size: f32,
 ) -> Vec<String> {
+    use crate::dynamic_kdtree::DynamicKdTree;
     use crate::grid::UniformGrid;
     use crate::hashgrid::{DynamicIndex, HashGrid};
 
@@ -290,9 +291,23 @@ pub fn bench_dynamic_vs_static(
     }
     let insert_us = t.elapsed().as_secs_f64() * 1e6 / n;
 
-    // Query on a grid built from points, so ids equal atom indices.
+    let mut dk_builds = Vec::new();
+    for _ in 0..REPEATS {
+        let t = Instant::now();
+        black_box(DynamicKdTree::from_points(black_box(points)));
+        dk_builds.push(t.elapsed().as_secs_f64() * 1e3);
+    }
+    let mut dk = DynamicKdTree::new();
+    let t = Instant::now();
+    for &p in points {
+        black_box(dk.insert(p));
+    }
+    let dk_insert_us = t.elapsed().as_secs_f64() * 1e6 / n;
+
+    // Query on indices built from points, so ids equal atom indices.
     let hg = HashGrid::from_points(points, cell_size);
     let ug = UniformGrid::with_cell_size(points, cell_size);
+    let dk = DynamicKdTree::from_points(points);
     let oracle = BruteForce::build(points);
     let mut out = Vec::new();
     let mut want = Vec::new();
@@ -309,12 +324,15 @@ pub fn bench_dynamic_vs_static(
     };
     let (hs, hh, _) = run(&hg, &mut out);
     let (us, uh, _) = run(&ug, &mut out);
+    let (ds, dh, _) = run(&dk, &mut out);
     for &q in queries {
         oracle.radius_query(q, radius, &mut want, &mut scratch);
         hg.radius_query(q, radius, &mut out, &mut scratch);
         assert_eq!(out, want, "HashGrid mismatch vs BruteForce");
         ug.radius_query(q, radius, &mut out, &mut scratch);
         assert_eq!(out, want, "UniformGrid mismatch vs BruteForce");
+        dk.radius_query(q, radius, &mut out, &mut scratch);
+        assert_eq!(out, want, "DynamicKdTree mismatch vs BruteForce");
     }
 
     let mut ug_builds = Vec::new();
@@ -330,6 +348,13 @@ pub fn bench_dynamic_vs_static(
         black_box(h.remove(id));
     }
     let remove_us = t.elapsed().as_secs_f64() * 1e6 / n;
+
+    let mut d = dk;
+    let t = Instant::now();
+    for id in 0..points.len() as u32 {
+        black_box(d.remove(id));
+    }
+    let dk_remove_us = t.elapsed().as_secs_f64() * 1e6 / n;
 
     let nq = queries.len().max(1) as f64;
     let row = |name: &str, build: f64, ins: String, rem: String, s: QueryStats, hits: u64| {
@@ -358,6 +383,14 @@ pub fn bench_dynamic_vs_static(
             String::new(),
             us,
             uh,
+        ),
+        row(
+            "DynamicKdTree",
+            median(&mut dk_builds),
+            format!("{dk_insert_us:.4}"),
+            format!("{dk_remove_us:.4}"),
+            ds,
+            dh,
         ),
     ]
 }
