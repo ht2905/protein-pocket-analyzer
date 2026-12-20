@@ -284,7 +284,7 @@ fn dynamic_bench_rows_match_header() {
     let pts = uniform_points(300, &mut rng);
     let qs = random_queries(&pts, 20, &mut rng);
     let rows = bench_dynamic_vs_static("uniform", &pts, &qs, 4.0, 4.0);
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     let cols = DYNAMIC_CSV_HEADER.split(',').count();
     for r in &rows {
         assert_eq!(r.split(',').count(), cols);
