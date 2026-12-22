@@ -49,7 +49,8 @@ const TRACE_BOX_BUDGET: usize = 4000;
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 740.0])
+            .with_inner_size([1440.0, 900.0])
+            .with_maximized(true)
             .with_title("Protein Pocket Geometry Analyzer"),
         ..Default::default()
     };
@@ -310,11 +311,26 @@ impl App {
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.heading("Radius-neighbor queries");
         ui.separator();
+        self.structure_section(ui);
+        if self.engine.is_none() {
+            return;
+        }
+        ui.separator();
+        self.query_section(ui);
+        ui.separator();
+        self.compare_section(ui);
+        ui.separator();
+        self.result_section(ui);
+        ui.separator();
+        self.dynamic_section(ui);
+    }
 
-        ui.strong("1. Structure");
+    fn structure_section(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.text_edit_singleline(&mut self.path);
-            if ui.button("Load").clicked() {
+            ui.strong("1. Structure");
+            let load = ui.button("Load");
+            ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(f32::INFINITY));
+            if load.clicked() {
                 self.load();
             }
         });
@@ -332,275 +348,317 @@ impl App {
                 }
             });
         }
-        match &self.status {
-            Ok(s) => ui.label(s),
-            Err(s) => ui.colored_label(Color32::LIGHT_RED, s),
-        };
-        if let Some(l) = &self.loaded {
-            ui.label(format!(
-                "{}: {} atoms, parsed in {}",
-                l.name,
-                l.atoms,
-                fmt_dur(l.load_time)
-            ));
-            ui.label(format!(
-                "bbox min {}  max {}",
-                fmt_point(l.lo),
-                fmt_point(l.hi)
-            ));
-            let (dx, dy, dz) = (l.hi.x - l.lo.x, l.hi.y - l.lo.y, l.hi.z - l.lo.z);
-            ui.label(format!("extent {dx:.1} x {dy:.1} x {dz:.1} Å"));
+        match (&self.status, &self.loaded) {
+            (Err(s), _) => {
+                ui.colored_label(Color32::LIGHT_RED, s);
+            }
+            (Ok(_), Some(l)) => {
+                let (dx, dy, dz) = (l.hi.x - l.lo.x, l.hi.y - l.lo.y, l.hi.z - l.lo.z);
+                egui::CollapsingHeader::new(format!(
+                    "{} atoms, {dx:.0} x {dy:.0} x {dz:.0} Å, parsed in {}",
+                    l.atoms,
+                    fmt_dur(l.load_time)
+                ))
+                .id_salt("structure_details")
+                .show(ui, |ui| {
+                    if let Ok(s) = &self.status {
+                        ui.label(s);
+                    }
+                    ui.label(&l.name);
+                    ui.label(format!(
+                        "bbox min {}  max {}",
+                        fmt_point(l.lo),
+                        fmt_point(l.hi)
+                    ));
+                });
+            }
+            (Ok(s), None) => {
+                ui.label(s);
+            }
         }
-        if self.engine.is_none() {
-            return;
-        }
-        ui.separator();
+    }
 
-        ui.strong("2. Index and query");
-        let kind_before = self.kind;
-        egui::ComboBox::from_label("index")
-            .selected_text(self.kind.name())
-            .show_ui(ui, |ui| {
-                for k in IndexKind::ALL {
-                    ui.selectable_value(&mut self.kind, k, k.name());
-                }
-            });
-        if self.kind != kind_before {
-            // Keep result, diff and trace in step with the selected index.
-            self.run_query();
-        }
-        ui.add(egui::Slider::new(&mut self.radius, 0.5..=20.0).text("radius (Å)"));
+    fn query_section(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.strong("2. Query");
+            let kind_before = self.kind;
+            egui::ComboBox::from_id_salt("index")
+                .selected_text(self.kind.name())
+                .show_ui(ui, |ui| {
+                    for k in IndexKind::ALL {
+                        ui.selectable_value(&mut self.kind, k, k.name());
+                    }
+                });
+            if self.kind != kind_before {
+                // Keep result, diff and trace in step with the selected index.
+                self.run_query();
+            }
+            ui.add(egui::Slider::new(&mut self.radius, 0.5..=20.0).text("r (Å)"));
+        });
         let num_slots = self.engine.as_ref().map_or(0, Engine::num_slots);
         let mut id = self.query_atom;
         ui.horizontal(|ui| {
             ui.label("query atom");
-            ui.add(egui::DragValue::new(&mut id).range(0..=num_slots.saturating_sub(1) as u32));
+            ui.add(egui::DragValue::new(&mut id).range(0..=num_slots.saturating_sub(1) as u32))
+                .on_hover_text("Or click an atom in the view.");
+            let live = self.engine.as_ref().and_then(|e| e.point(self.query_atom));
+            match (live, self.query) {
+                (Some(_), Some(q)) => ui.label(format!("q = {}", fmt_point(q))),
+                (None, Some(q)) => ui.colored_label(
+                    Color32::YELLOW,
+                    format!("deleted; q kept at {}", fmt_point(q)),
+                ),
+                _ => ui.label("no query point"),
+            };
         });
         if id != self.query_atom {
             self.select_atom(id);
         }
-        let live = self.engine.as_ref().and_then(|e| e.point(self.query_atom));
-        match (live, self.query) {
-            (Some(_), Some(q)) => ui.label(format!("q = {}", fmt_point(q))),
-            (None, Some(q)) => ui.colored_label(
-                Color32::YELLOW,
-                format!("atom deleted; q kept at {}", fmt_point(q)),
-            ),
-            _ => ui.label("no query point"),
-        };
-        ui.small("Tip: click an atom in the view to make it the query.");
 
-        ui.add_enabled_ui(self.kind.uses_cell_size(), |ui| {
-            ui.horizontal(|ui| {
-                ui.label("grid cell size");
-                ui.add(
-                    egui::DragValue::new(&mut self.cell_size)
-                        .range(0.5..=50.0)
-                        .speed(0.1)
-                        .suffix(" Å"),
-                );
+        egui::CollapsingHeader::new(format!(
+            "Build parameters (cell {:.1} Å, {}, leaf {})",
+            self.cell_size,
+            split_name(self.split),
+            self.leaf_capacity
+        ))
+        .id_salt("build_params")
+        .show(ui, |ui| {
+            ui.add_enabled_ui(self.kind.uses_cell_size(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("grid cell size");
+                    ui.add(
+                        egui::DragValue::new(&mut self.cell_size)
+                            .range(0.5..=50.0)
+                            .speed(0.1)
+                            .suffix(" Å"),
+                    );
+                });
             });
-        });
-        ui.add_enabled_ui(self.kind.uses_kd_config(), |ui| {
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_label("split")
-                    .selected_text(split_name(self.split))
-                    .show_ui(ui, |ui| {
-                        for s in [SplitPolicy::LongestSpread, SplitPolicy::Cyclic] {
-                            ui.selectable_value(&mut self.split, s, split_name(s));
-                        }
-                    });
-                ui.label("leaf");
-                ui.add(egui::DragValue::new(&mut self.leaf_capacity).range(1..=256));
+            ui.add_enabled_ui(self.kind.uses_kd_config(), |ui| {
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_label("split")
+                        .selected_text(split_name(self.split))
+                        .show_ui(ui, |ui| {
+                            for s in [SplitPolicy::LongestSpread, SplitPolicy::Cyclic] {
+                                ui.selectable_value(&mut self.split, s, split_name(s));
+                            }
+                        });
+                    ui.label("leaf");
+                    ui.add(egui::DragValue::new(&mut self.leaf_capacity).range(1..=256));
+                });
             });
+            ui.small("Changes apply on Run query / Compare all.");
         });
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Run query").clicked() {
                 self.run_query();
             }
             if ui.button("Compare all indexes").clicked() {
                 self.compare_all();
             }
+            if ui
+                .checkbox(&mut self.show_diff, "Diff vs BruteForce")
+                .changed()
+            {
+                self.update_diff();
+            }
         });
-        if ui
-            .checkbox(&mut self.show_diff, "Show diff vs BruteForce")
-            .changed()
-        {
-            self.update_diff();
-        }
         if let Some(d) = &self.diff {
             let text = format!(
                 "missing {}, extra {} (vs BruteForce)",
                 d.missing.len(),
                 d.extra.len()
             );
-            if d.is_empty() {
-                ui.colored_label(Color32::LIGHT_GREEN, text);
+            let color = if d.is_empty() {
+                Color32::LIGHT_GREEN
             } else {
-                ui.colored_label(DIFF_RED, text);
-            }
+                DIFF_RED
+            };
+            ui.colored_label(color, text);
         }
-        ui.separator();
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("view:");
-            ui.checkbox(&mut self.hits_only, "Hits only");
-            ui.checkbox(&mut self.slab, "Slab");
             if ui
                 .checkbox(&mut self.show_trace, "Show search trace")
                 .changed()
             {
                 self.update_trace();
             }
+            ui.checkbox(&mut self.hits_only, "Hits only");
+            ui.checkbox(&mut self.slab, "Slab");
             if ui.button("Reset view").clicked()
                 && let Some(l) = &self.loaded
             {
                 self.camera = Camera::fit(l.lo, l.hi);
             }
-            ui.add_enabled(
-                self.slab && !self.hits_only,
-                egui::Slider::new(&mut self.slab_thickness, 1.0..=30.0).text("Å thick"),
-            );
         });
-        ui.separator();
+        if self.slab && !self.hits_only {
+            ui.add(egui::Slider::new(&mut self.slab_thickness, 1.0..=30.0).text("slab (Å)"));
+        }
+    }
 
-        ui.strong("3. Result");
-        if let Some(r) = &self.last {
-            egui::Grid::new("result")
-                .num_columns(2)
-                .striped(true)
-                .show(ui, |ui| {
-                    let rows = [
-                        ("index", r.kind.name().to_string()),
-                        ("hits", r.hits.len().to_string()),
-                        ("dist_sq_calls", r.stats.dist_sq_calls.to_string()),
+    fn compare_section(&mut self, ui: &mut egui::Ui) {
+        if self.compare.is_empty() {
+            ui.label("Press \"Compare all indexes\".");
+            return;
+        }
+        match verdict(&self.compare) {
+            Verdict::AllAgree { indexes, hits } => ui.label(
+                RichText::new(format!(
+                    "All {indexes} indexes agree with BruteForce: {hits} hits"
+                ))
+                .size(17.0)
+                .strong()
+                .color(Color32::LIGHT_GREEN),
+            ),
+            Verdict::Mismatch(names) => ui.label(
+                RichText::new(format!("MISMATCH: {}", names.join(", ")))
+                    .size(17.0)
+                    .strong()
+                    .color(DIFF_RED),
+            ),
+        };
+        let brute_calls = self
+            .compare
+            .iter()
+            .find(|r| r.result.kind == IndexKind::BruteForce)
+            .map_or(0, |r| r.result.stats.dist_sq_calls);
+        // Wider than the panel at its minimum width: scroll sideways instead of
+        // forcing the panel wider (which made the splitter snap back).
+        egui::ScrollArea::horizontal()
+            .id_salt("compare_scroll")
+            .show(ui, |ui| {
+                egui::Grid::new("compare").striped(true).show(ui, |ui| {
+                    let headers = [
+                        ("index", ""),
+                        ("hits", ""),
+                        ("dist_sq", "Distance computations (main work metric)."),
+                        ("x fewer", "BruteForce dist_sq / this index's dist_sq."),
+                        ("visited", "Tree nodes or grid cells visited."),
                         (
-                            "nodes/cells visited",
-                            r.stats.nodes_or_cells_visited.to_string(),
+                            "build",
+                            "HashGrid / DynamicKdTree: last full rebuild \
+                             (they are updated in place).",
                         ),
-                        ("build time", fmt_build(r)),
-                        ("query time (median)", fmt_dur(r.query_time)),
-                        ("memory", fmt_mem(r)),
+                        (
+                            "query",
+                            "Median of the timed runs; counters come from a single run.",
+                        ),
+                        (
+                            "memory",
+                            "Index arrays only; * includes the index's own point copy.",
+                        ),
+                        ("", ""),
                     ];
-                    for (k, v) in rows {
-                        ui.label(k);
-                        ui.monospace(v);
-                        ui.end_row();
-                    }
-                    if let Some(t) = &self.trace {
-                        for (k, v) in trace_counters(t) {
-                            ui.label(k);
-                            ui.monospace(v);
-                            ui.end_row();
+                    for (h, tip) in headers {
+                        let r = ui.strong(h);
+                        if !tip.is_empty() {
+                            r.on_hover_text(tip);
                         }
                     }
+                    ui.end_row();
+                    for row in &self.compare {
+                        let r = &row.result;
+                        ui.label(r.kind.name());
+                        ui.monospace(r.hits.len().to_string());
+                        ui.monospace(r.stats.dist_sq_calls.to_string());
+                        ui.monospace(match work_ratio(brute_calls, r.stats.dist_sq_calls) {
+                            Some(x) => format!("{x:.1}x"),
+                            None => "n/a".into(),
+                        });
+                        ui.monospace(r.stats.nodes_or_cells_visited.to_string());
+                        ui.monospace(fmt_dur(r.build_time));
+                        ui.monospace(fmt_dur(r.query_time));
+                        ui.monospace(fmt_mem(r));
+                        if row.matches_brute {
+                            ui.colored_label(Color32::LIGHT_GREEN, "ok");
+                        } else {
+                            ui.colored_label(Color32::RED, "MISMATCH");
+                        }
+                        ui.end_row();
+                    }
                 });
-        } else {
-            ui.label("Press \"Run query\".");
-        }
+            });
+        ui.small(format!(
+            "query time: median of {QUERY_REPEATS} runs. Hover headers for details."
+        ));
+    }
 
-        if !self.compare.is_empty() {
-            ui.add_space(6.0);
-            match verdict(&self.compare) {
-                Verdict::AllAgree { indexes, hits } => ui.label(
-                    RichText::new(format!(
-                        "All {indexes} indexes agree with BruteForce: {hits} hits"
-                    ))
-                    .size(18.0)
-                    .strong()
-                    .color(Color32::LIGHT_GREEN),
-                ),
-                Verdict::Mismatch(names) => ui.label(
-                    RichText::new(format!("MISMATCH: {}", names.join(", ")))
-                        .size(18.0)
-                        .strong()
-                        .color(DIFF_RED),
-                ),
-            };
-            let brute_calls = self
-                .compare
-                .iter()
-                .find(|r| r.result.kind == IndexKind::BruteForce)
-                .map_or(0, |r| r.result.stats.dist_sq_calls);
-            egui::Grid::new("compare").striped(true).show(ui, |ui| {
-                for h in [
-                    "index",
-                    "hits",
-                    "dist_sq",
-                    "fewer dist calls",
-                    "visited",
-                    "build",
-                    "query",
-                    "memory",
-                    "vs brute",
-                ] {
-                    ui.strong(h);
-                }
-                ui.end_row();
-                for row in &self.compare {
-                    let r = &row.result;
-                    ui.label(r.kind.name());
-                    ui.monospace(r.hits.len().to_string());
-                    ui.monospace(r.stats.dist_sq_calls.to_string());
-                    ui.monospace(match work_ratio(brute_calls, r.stats.dist_sq_calls) {
-                        Some(x) => format!("{x:.1}x"),
-                        None => "n/a".into(),
-                    });
-                    ui.monospace(r.stats.nodes_or_cells_visited.to_string());
-                    ui.monospace(fmt_build(r));
-                    ui.monospace(fmt_dur(r.query_time));
-                    ui.monospace(fmt_mem(r));
-                    if row.matches_brute {
-                        ui.colored_label(Color32::LIGHT_GREEN, "ok");
-                    } else {
-                        ui.colored_label(Color32::RED, "MISMATCH");
+    fn result_section(&mut self, ui: &mut egui::Ui) {
+        let Some(r) = &self.last else {
+            ui.label("Press \"Run query\".");
+            return;
+        };
+        ui.strong(format!("3. Selected index: {}", r.kind.name()));
+        let mut rows = vec![
+            ("hits".to_string(), r.hits.len().to_string()),
+            ("dist_sq_calls".into(), r.stats.dist_sq_calls.to_string()),
+            (
+                "nodes/cells visited".into(),
+                r.stats.nodes_or_cells_visited.to_string(),
+            ),
+            ("build time".into(), fmt_build(r)),
+            ("query (median)".into(), fmt_dur(r.query_time)),
+            ("memory".into(), fmt_mem(r)),
+        ];
+        if let Some(t) = &self.trace {
+            // hits and dist_sq are already listed; keep the trace-only counters.
+            rows.extend(
+                trace_counters(t)
+                    .into_iter()
+                    .filter(|(k, _)| k.contains("scanned") || k.contains("pruned")),
+            );
+        }
+        // Two key/value pairs per row halves the height.
+        egui::Grid::new("result")
+            .num_columns(4)
+            .striped(true)
+            .show(ui, |ui| {
+                for pair in rows.chunks(2) {
+                    for (k, v) in pair {
+                        ui.label(k);
+                        ui.monospace(v);
                     }
                     ui.end_row();
                 }
             });
-            ui.small(format!(
-                "query = median of {QUERY_REPEATS} runs; counters from a single run."
-            ));
-            ui.small("memory: index arrays only; * includes the index's own point copy.");
-            ui.small(
-                "build of HashGrid/DynamicKdTree: last full rebuild (they are updated in place).",
-            );
-        }
-        ui.separator();
+    }
 
+    fn dynamic_section(&mut self, ui: &mut egui::Ui) {
         ui.strong("4. Dynamic demo");
         let dynamic = self.kind.is_dynamic();
-        if !dynamic {
-            ui.small("Select HashGrid or DynamicKdTree to enable.");
-        }
         let (live, pending, tombstones, cells) = self.engine.as_ref().map_or((0, 0, 0, 0), |e| {
             let (p, t) = e.dkd_state();
             (e.live_count(), p, t, e.hash_cells())
         });
         let inserted = self.inserted.len();
         ui.horizontal_wrapped(|ui| {
+            let tip = "Select HashGrid or DynamicKdTree to enable. \
+                       Insert/Delete re-run the query and Compare all.";
             if ui
-                .add_enabled(dynamic, egui::Button::new("Insert random point near query"))
+                .add_enabled(dynamic, egui::Button::new("Insert near query"))
+                .on_hover_text(tip)
+                .on_disabled_hover_text(tip)
                 .clicked()
             {
                 self.insert_near_query();
             }
             if ui
                 .add_enabled(dynamic, egui::Button::new("Delete selected atom"))
+                .on_hover_text(tip)
+                .on_disabled_hover_text(tip)
                 .clicked()
             {
                 self.delete_selected();
             }
-            ui.strong(format!("live atoms {live}"));
-            ui.strong(format!("inserted {inserted}"));
+            ui.label(format!("live {live}, inserted {inserted}"));
         });
-        if self.engine.is_some() {
-            ui.small("Insert/Delete re-run the query and Compare all.");
-            ui.label(format!(
-                "HashGrid: {cells} occupied cells   DynamicKdTree: {pending} pending, {tombstones} tombstones"
-            ));
-        }
+        ui.small(format!(
+            "HashGrid: {cells} occupied cells. DynamicKdTree: {pending} pending, \
+             {tombstones} tombstones."
+        ));
     }
 
     fn view(&mut self, ui: &mut egui::Ui) {
@@ -920,10 +978,18 @@ fn trace_counters(t: &TraceRun) -> Vec<(String, String)> {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Resizable splitter. The scroll area must not shrink to its content:
+        // a panel sizes itself to its content, so a shrinking or overly wide
+        // content would override the dragged width.
         egui::Panel::left("controls")
-            .default_size(430.0)
+            .resizable(true)
+            .default_size(560.0)
+            .min_size(380.0)
+            .max_size(900.0)
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.controls(ui));
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.controls(ui));
             });
         egui::CentralPanel::default().show(ui, |ui| self.view(ui));
     }
