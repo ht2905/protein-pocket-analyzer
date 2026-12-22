@@ -31,6 +31,11 @@ const DATA_DIR: &str = "data/raw";
 /// Loaded at startup if present (paths are relative to the repository root).
 const DEFAULT_FILE: &str = "1HSG.pdb";
 const PICK_RADIUS_PX: f32 = 8.0;
+/// The query re-runs once the radius slider has been still for this long
+/// (longer for large structures, where a run rebuilds a static index).
+const RADIUS_DEBOUNCE: Duration = Duration::from_millis(150);
+const RADIUS_DEBOUNCE_LARGE: Duration = Duration::from_millis(400);
+const LARGE_STRUCTURE_ATOMS: usize = 50_000;
 const DIFF_RED: Color32 = Color32::from_rgb(255, 40, 40);
 /// Search-trace colours: scanned with a hit, scanned without a hit, pruned.
 const TRACE_HIT: Color32 = Color32::from_rgba_premultiplied(60, 170, 90, 190);
@@ -96,7 +101,11 @@ struct App {
     query: Option<Point3>,
 
     last: Option<RunResult>,
+    /// Set when the radius slider moved; cleared when the debounced re-run fires.
+    radius_dirty_since: Option<Instant>,
     compare: Vec<CompareRow>,
+    /// Query point and radius the comparison table was computed for.
+    compare_key: Option<(Point3, f32)>,
     /// "Show diff vs BruteForce" and the diff of the last run (computed on
     /// button press / checkbox toggle, never in the paint loop).
     show_diff: bool,
@@ -147,7 +156,9 @@ impl App {
             query_atom: 0,
             query: None,
             last: None,
+            radius_dirty_since: None,
             compare: Vec::new(),
+            compare_key: None,
             show_diff: false,
             diff: None,
             show_trace: true,
@@ -262,6 +273,7 @@ impl App {
         if let (Some(engine), Some(q)) = (self.engine.as_mut(), self.query) {
             engine.set_params(params);
             self.compare = engine.compare_all(q, self.radius);
+            self.compare_key = Some((q, self.radius));
         }
     }
 
@@ -309,7 +321,7 @@ impl App {
     // ---- UI ----
 
     fn controls(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Radius-neighbor queries");
+        ui.heading("Protein Pocket Geometry Analyzer: 3D spatial indexing");
         ui.separator();
         self.structure_section(ui);
         if self.engine.is_none() {
@@ -393,7 +405,12 @@ impl App {
                 // Keep result, diff and trace in step with the selected index.
                 self.run_query();
             }
-            ui.add(egui::Slider::new(&mut self.radius, 0.5..=20.0).text("r (Å)"));
+            if ui
+                .add(egui::Slider::new(&mut self.radius, 0.5..=20.0).text("r (Å)"))
+                .changed()
+            {
+                self.radius_dirty_since = Some(Instant::now());
+            }
         });
         let num_slots = self.engine.as_ref().map_or(0, Engine::num_slots);
         let mut id = self.query_atom;
@@ -504,6 +521,15 @@ impl App {
             ui.label("Press \"Compare all indexes\".");
             return;
         }
+        let stale = self
+            .compare_key
+            .filter(|&(q, r)| Some(q) != self.query || r != self.radius);
+        // A stale verdict is greyed out so it is not read as the current one.
+        let (agree, mismatch) = if stale.is_some() {
+            (Color32::GRAY, Color32::GRAY)
+        } else {
+            (Color32::LIGHT_GREEN, DIFF_RED)
+        };
         match verdict(&self.compare) {
             Verdict::AllAgree { indexes, hits } => ui.label(
                 RichText::new(format!(
@@ -511,15 +537,24 @@ impl App {
                 ))
                 .size(17.0)
                 .strong()
-                .color(Color32::LIGHT_GREEN),
+                .color(agree),
             ),
             Verdict::Mismatch(names) => ui.label(
                 RichText::new(format!("MISMATCH: {}", names.join(", ")))
                     .size(17.0)
                     .strong()
-                    .color(DIFF_RED),
+                    .color(mismatch),
             ),
         };
+        if let Some((q, r)) = stale {
+            ui.colored_label(
+                Color32::YELLOW,
+                format!(
+                    "Table is for r = {r:.1} Å at {}; press Compare all to update.",
+                    fmt_point(q)
+                ),
+            );
+        }
         let brute_calls = self
             .compare
             .iter()
@@ -952,7 +987,7 @@ fn pruned_depths(t: &TraceRun) -> Option<std::ops::RangeInclusive<u32>> {
 /// What a scanned region is for each index.
 fn trace_unit(kind: IndexKind) -> &'static str {
     match kind {
-        IndexKind::BruteForce => "atom list",
+        IndexKind::BruteForce => "atoms",
         IndexKind::UniformGrid | IndexKind::HashGrid => "cells",
         IndexKind::KdTree => "leaves",
         IndexKind::DynamicKdTree => "leaves (+ pending buffer)",
@@ -961,10 +996,13 @@ fn trace_unit(kind: IndexKind) -> &'static str {
 
 /// Counters shown next to the trace; atoms tested is `dist_sq_calls`.
 fn trace_counters(t: &TraceRun) -> Vec<(String, String)> {
-    let mut rows = vec![(
-        format!("{} scanned", trace_unit(t.kind)),
-        t.trace.num_scanned().to_string(),
-    )];
+    let mut rows = Vec::new();
+    if t.kind != IndexKind::BruteForce {
+        rows.push((
+            format!("{} scanned", trace_unit(t.kind)),
+            t.trace.num_scanned().to_string(),
+        ));
+    }
     if t.kind.uses_kd_config() {
         rows.push(("subtrees pruned".into(), t.trace.num_pruned().to_string()));
     }
@@ -976,8 +1014,38 @@ fn trace_counters(t: &TraceRun) -> Vec<(String, String)> {
     rows
 }
 
+impl App {
+    /// Debounced re-run after a radius change: fires once the slider has been
+    /// still for the debounce delay, so dragging does not query every frame.
+    /// Compare all is not re-run here (it rebuilds every static index); its
+    /// table is marked stale instead.
+    fn radius_debounce(&mut self, ctx: &egui::Context) {
+        let Some(since) = self.radius_dirty_since else {
+            return;
+        };
+        let large = self
+            .engine
+            .as_ref()
+            .is_some_and(|e| e.live_count() > LARGE_STRUCTURE_ATOMS);
+        let delay = if large {
+            RADIUS_DEBOUNCE_LARGE
+        } else {
+            RADIUS_DEBOUNCE
+        };
+        let elapsed = since.elapsed();
+        if elapsed >= delay {
+            self.radius_dirty_since = None;
+            self.run_query();
+        } else {
+            // No input may arrive while waiting; make sure a frame runs.
+            ctx.request_repaint_after(delay - elapsed);
+        }
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.radius_debounce(ui.ctx());
         // Resizable splitter. The scroll area must not shrink to its content:
         // a panel sizes itself to its content, so a shrinking or overly wide
         // content would override the dragged width.
