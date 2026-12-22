@@ -375,7 +375,7 @@ impl SpatialIndex for KdTree {
 
 impl TracedQuery for KdTree {
     /// Scanned regions are the visited leaves' cells; pruned regions are the
-    /// skipped far subtrees' cells (stored down to `trace.prune_depth`).
+    /// skipped far subtrees' cells, at every depth.
     /// Computing the root box costs O(n) extra, on the traced path only.
     fn radius_query_traced(
         &self,

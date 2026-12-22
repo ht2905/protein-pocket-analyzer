@@ -96,7 +96,7 @@ fn brute_force_trace() {
             for r in RADII {
                 let c = check(&idx, q, r, |i| pts[i as usize], name);
                 assert!(c.trace.num_scanned() <= 1);
-                assert_eq!(c.trace.pruned_total, 0);
+                assert_eq!(c.trace.num_pruned(), 0);
                 assert_eq!(hits_sum(&c), c.hits as u64);
             }
         }
@@ -154,14 +154,12 @@ fn kdtree_trace_policies_and_leaf_sizes() {
                     for r in RADII {
                         let c = check(&idx, q, r, |i| pts[i as usize], name);
                         assert_eq!(hits_sum(&c), c.hits as u64);
-                        let stored = c
-                            .trace
-                            .regions
-                            .iter()
-                            .filter(|reg| reg.kind == RegionKind::Pruned)
-                            .inspect(|reg| assert!(reg.depth >= 1 && reg.depth <= 3))
-                            .count();
-                        assert!(stored as u64 <= c.trace.pruned_total);
+                        // Each visited internal node either recurses into its far
+                        // child or prunes it, and every leaf visited is scanned:
+                        // visited = internal + scanned, internal >= pruned.
+                        let (scanned, pruned) = (c.trace.num_scanned(), c.trace.num_pruned());
+                        assert!(scanned + pruned <= c.stats.nodes_or_cells_visited as usize);
+                        assert!(c.trace.pruned().all(|reg| reg.depth >= 1));
                     }
                 }
             }
@@ -175,8 +173,19 @@ fn kdtree_small_radius_prunes() {
     let pts = uniform_points(5000, &mut rng);
     let idx = KdTree::build(&pts);
     let c = check(&idx, pts[17], 3.0, |i| pts[i as usize], "uniform");
-    assert!(c.trace.pruned_total > 0);
-    assert!(c.trace.regions.iter().any(|r| r.kind == RegionKind::Pruned));
+    assert!(c.trace.num_pruned() > 0);
+    // Scanned and pruned cells partition the root box among the visited
+    // branches, so their volumes add up to the root box volume.
+    let vol = |b: &protein_pocket_analyzer::Aabb| {
+        (b.hi.x - b.lo.x) as f64 * (b.hi.y - b.lo.y) as f64 * (b.hi.z - b.lo.z) as f64
+    };
+    let root = protein_pocket_analyzer::Aabb::of_points(pts.iter().copied());
+    let total: f64 = c.trace.regions.iter().map(|r| vol(&r.aabb)).sum();
+    assert!(
+        (total - vol(&root)).abs() < 1e-3 * vol(&root),
+        "{total} vs {}",
+        vol(&root)
+    );
 }
 
 #[test]

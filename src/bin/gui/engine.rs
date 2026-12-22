@@ -18,7 +18,7 @@ use protein_pocket_analyzer::datagen::Rng;
 use protein_pocket_analyzer::point::dist_sq;
 use protein_pocket_analyzer::{
     BruteForce, DEFAULT_REBUILD_RATIO, DynamicIndex, DynamicKdTree, HashGrid, KdTree, KdTreeConfig,
-    Point3, QueryStats, SpatialIndex, UniformGrid,
+    Point3, QueryStats, SearchTrace, SpatialIndex, TracedQuery, UniformGrid,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +101,18 @@ pub struct CompareRow {
     pub result: RunResult,
     /// Same hit list as BruteForce.
     pub matches_brute: bool,
+}
+
+/// One traced query: what the index touched, for the search-trace overlay.
+#[derive(Clone, Debug)]
+pub struct TraceRun {
+    pub kind: IndexKind,
+    pub trace: SearchTrace,
+    /// Slot ids of the hits, ascending (same as `RunResult::hits`).
+    pub hits: Vec<u32>,
+    pub stats: QueryStats,
+    /// Live atoms the index was queried over.
+    pub atoms: usize,
 }
 
 pub struct Engine {
@@ -288,6 +300,61 @@ impl Engine {
             *h = ids[*h as usize];
         }
         (build_time, query_time, memory(&index))
+    }
+
+    /// One untimed traced query on `kind` (separate from `run`, so the timings
+    /// never include recording). Region boxes are in world coordinates, so only
+    /// the hit ids need mapping back to slots.
+    pub fn trace(&self, kind: IndexKind, q: Point3, r: f32) -> TraceRun {
+        let mut trace = SearchTrace::default();
+        let mut stats = QueryStats::default();
+        let mut hits = Vec::new();
+        match kind {
+            IndexKind::HashGrid => {
+                self.hash
+                    .radius_query_traced(q, r, &mut hits, &mut stats, &mut trace);
+            }
+            IndexKind::DynamicKdTree => {
+                self.dkd
+                    .radius_query_traced(q, r, &mut hits, &mut stats, &mut trace);
+            }
+            IndexKind::BruteForce => {
+                self.trace_static(BruteForce::build, q, r, &mut hits, &mut stats, &mut trace);
+            }
+            IndexKind::UniformGrid => {
+                let cs = self.params.cell_size;
+                let build = |p: &[Point3]| UniformGrid::with_cell_size(p, cs);
+                self.trace_static(build, q, r, &mut hits, &mut stats, &mut trace);
+            }
+            IndexKind::KdTree => {
+                let cfg = self.params.kd;
+                let build = |p: &[Point3]| KdTree::with_config(p, cfg);
+                self.trace_static(build, q, r, &mut hits, &mut stats, &mut trace);
+            }
+        }
+        TraceRun {
+            kind,
+            trace,
+            hits,
+            stats,
+            atoms: self.live_count(),
+        }
+    }
+
+    fn trace_static<I: TracedQuery>(
+        &self,
+        build: impl FnOnce(&[Point3]) -> I,
+        q: Point3,
+        r: f32,
+        hits: &mut Vec<u32>,
+        stats: &mut QueryStats,
+        trace: &mut SearchTrace,
+    ) {
+        let (ids, pts): (Vec<u32>, Vec<Point3>) = self.live().unzip();
+        build(&pts).radius_query_traced(q, r, hits, stats, trace);
+        for h in hits.iter_mut() {
+            *h = ids[*h as usize];
+        }
     }
 
     /// Same query on every index; each row is checked against BruteForce.
@@ -665,6 +732,27 @@ mod tests {
         e.remove(0);
         e.remove(2);
         assert_eq!(e.nearest_live_to(c), None);
+    }
+
+    #[test]
+    fn trace_matches_run_on_every_index() {
+        let (mut e, mut rng) = engine(1200, 31);
+        let q = e.point(5).unwrap();
+        for _ in 0..20 {
+            e.insert(random_in_ball(&mut rng, q, 6.0));
+        }
+        e.remove(3);
+        for k in IndexKind::ALL {
+            for r in [0.0, 4.0, 9.0] {
+                let run = e.run(k, q, r);
+                let tr = e.trace(k, q, r);
+                assert_eq!(tr.hits, run.hits, "{} r={r}", k.name());
+                assert_eq!(tr.stats, run.stats, "{} r={r}", k.name());
+                assert_eq!(tr.atoms, e.live_count());
+                let tested: u64 = tr.trace.scanned().map(|g| g.tested).sum();
+                assert_eq!(tested, tr.stats.dist_sq_calls, "{}", k.name());
+            }
+        }
     }
 
     #[test]

@@ -79,36 +79,25 @@ pub struct Region {
     pub hits: u64,
 }
 
-/// Default for `SearchTrace::prune_depth`: pruned subtrees are recorded as
-/// regions only on the first levels below the root, where they are large and
-/// tell the story; deeper prunes are only counted.
-pub const DEFAULT_PRUNE_DEPTH: u32 = 3;
-
-/// The recorded trace of one query.
-#[derive(Clone, Debug, PartialEq)]
+/// The recorded trace of one query. Every pruned subtree is stored (at most
+/// one per visited internal node, so the trace is O(visited nodes) in size);
+/// a viewer picks which depths to draw.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SearchTrace {
     pub regions: Vec<Region>,
-    /// Every pruned subtree, at any depth.
-    pub pruned_total: u64,
-    /// Pruned subtrees with `depth <= prune_depth` are stored in `regions`.
-    pub prune_depth: u32,
-}
-
-impl Default for SearchTrace {
-    fn default() -> Self {
-        Self {
-            regions: Vec::new(),
-            pruned_total: 0,
-            prune_depth: DEFAULT_PRUNE_DEPTH,
-        }
-    }
 }
 
 impl SearchTrace {
-    /// Empties the trace but keeps `prune_depth`.
     pub fn clear(&mut self) {
         self.regions.clear();
-        self.pruned_total = 0;
+    }
+
+    pub fn pruned(&self) -> impl Iterator<Item = &Region> + '_ {
+        self.regions.iter().filter(|r| r.kind == RegionKind::Pruned)
+    }
+
+    pub fn num_pruned(&self) -> usize {
+        self.pruned().count()
     }
 
     pub fn scanned(&self) -> impl Iterator<Item = &Region> + '_ {
@@ -171,16 +160,13 @@ impl Tracer for SearchTrace {
         });
     }
     fn pruned(&mut self, aabb: Aabb, depth: u32) {
-        self.pruned_total += 1;
-        if depth <= self.prune_depth {
-            self.regions.push(Region {
-                aabb,
-                kind: RegionKind::Pruned,
-                depth,
-                tested: 0,
-                hits: 0,
-            });
-        }
+        self.regions.push(Region {
+            aabb,
+            kind: RegionKind::Pruned,
+            depth,
+            tested: 0,
+            hits: 0,
+        });
     }
 }
 
@@ -223,13 +209,14 @@ mod tests {
     }
 
     #[test]
-    fn pruned_beyond_depth_is_only_counted() {
+    fn records_and_clears_regions() {
         let mut t = SearchTrace::default();
         let b = Aabb::of_points([Point3::default()]);
-        t.pruned(b, 1);
-        t.pruned(b, DEFAULT_PRUNE_DEPTH + 1);
-        assert_eq!((t.pruned_total, t.regions.len()), (2, 1));
+        Tracer::pruned(&mut t, b, 1);
+        Tracer::pruned(&mut t, b, 7);
+        Tracer::scanned(&mut t, b, 8, 3, 1);
+        assert_eq!((t.num_pruned(), t.num_scanned()), (2, 1));
         t.clear();
-        assert_eq!((t.pruned_total, t.regions.len()), (0, 0));
+        assert!(t.regions.is_empty());
     }
 }

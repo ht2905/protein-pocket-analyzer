@@ -3,7 +3,7 @@
 //! Nothing here touches an index or `QueryStats`; it is display work only.
 
 use eframe::egui::{Pos2, Rect, pos2};
-use protein_pocket_analyzer::Point3;
+use protein_pocket_analyzer::{Aabb, Point3};
 
 /// Axis-aligned bounding box `(min, max)` of the points, or `None` if empty.
 pub fn bounding_box(points: impl IntoIterator<Item = Point3>) -> Option<(Point3, Point3)> {
@@ -142,9 +142,116 @@ pub fn keep_in_sample(id: u32, live: usize, budget: usize) -> bool {
     h * (live as u64) < (budget as u64) << 32
 }
 
+/// The 12 edges of `b` projected to the screen, for wireframe boxes. Corner
+/// `i` takes `hi` on axis a where bit a of `i` is set; an edge joins corners
+/// that differ in exactly one bit.
+pub fn box_edges(b: &Aabb, cam: &Camera, rect: Rect) -> [(Pos2, Pos2); 12] {
+    let corner = |i: usize| {
+        let pick = |bit: usize, lo: f32, hi: f32| if i & bit != 0 { hi } else { lo };
+        let p = Point3::new(
+            pick(1, b.lo.x, b.hi.x),
+            pick(2, b.lo.y, b.hi.y),
+            pick(4, b.lo.z, b.hi.z),
+        );
+        cam.project(p, rect).0
+    };
+    let c: [Pos2; 8] = std::array::from_fn(corner);
+    let mut edges = [(Pos2::ZERO, Pos2::ZERO); 12];
+    let mut k = 0;
+    for i in 0..8 {
+        for bit in [1, 2, 4] {
+            if i & bit == 0 {
+                edges[k] = (c[i], c[i | bit]);
+                k += 1;
+            }
+        }
+    }
+    edges
+}
+
+/// Convex hull of `pts` in counter-clockwise screen order (Andrew's monotone
+/// chain, O(m log m)); used to fill a projected box, whose outline is the hull
+/// of its 8 projected corners.
+pub fn convex_hull(pts: &[Pos2]) -> Vec<Pos2> {
+    let mut p = pts.to_vec();
+    p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    p.dedup();
+    if p.len() < 3 {
+        return p;
+    }
+    let cross = |o: Pos2, a: Pos2, b: Pos2| (a - o).x * (b - o).y - (a - o).y * (b - o).x;
+    let mut hull: Vec<Pos2> = Vec::with_capacity(2 * p.len());
+    for pass in 0..2 {
+        let start = hull.len();
+        let iter: Box<dyn Iterator<Item = &Pos2>> = if pass == 0 {
+            Box::new(p.iter())
+        } else {
+            Box::new(p.iter().rev())
+        };
+        for &q in iter {
+            while hull.len() >= start + 2
+                && cross(hull[hull.len() - 2], hull[hull.len() - 1], q) <= 0.0
+            {
+                hull.pop();
+            }
+            hull.push(q);
+        }
+        hull.pop(); // the last point starts the other chain
+    }
+    hull
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hull_of_square_with_inner_points() {
+        let pts = [
+            pos2(0.0, 0.0),
+            pos2(2.0, 0.0),
+            pos2(1.0, 1.0),
+            pos2(2.0, 2.0),
+            pos2(0.0, 2.0),
+            pos2(0.5, 1.5),
+            pos2(2.0, 2.0),
+        ];
+        let h = convex_hull(&pts);
+        assert_eq!(h.len(), 4);
+        for c in [
+            pos2(0.0, 0.0),
+            pos2(2.0, 0.0),
+            pos2(2.0, 2.0),
+            pos2(0.0, 2.0),
+        ] {
+            assert!(h.contains(&c));
+        }
+        assert_eq!(convex_hull(&[pos2(1.0, 1.0); 3]).len(), 1);
+    }
+
+    #[test]
+    fn box_edges_front_view() {
+        // Unrotated camera: x right, y up, z towards the viewer. A box seen
+        // head-on projects onto its front square; every edge has length 0
+        // (along z) or the side length in pixels.
+        let r = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
+        let cam = Camera {
+            radius: 10.0,
+            ..Camera::default()
+        };
+        let b = Aabb::new(Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 2.0, 2.0));
+        let edges = box_edges(&b, &cam, r);
+        let px = 2.0 * cam.scale(r);
+        let mut zero = 0;
+        for (a, c) in edges {
+            let len = a.distance(c);
+            assert!(len < 1e-3 || (len - px).abs() < 1e-3, "edge length {len}");
+            zero += usize::from(len < 1e-3);
+        }
+        assert_eq!(zero, 4, "the 4 depth edges collapse to points");
+        let (o, _) = cam.project(Point3::default(), r);
+        assert!(edges.iter().any(|&(a, c)| a == o || c == o));
+    }
 
     #[test]
     fn depth_t_clamps_and_is_monotone() {

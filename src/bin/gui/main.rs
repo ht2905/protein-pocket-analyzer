@@ -16,19 +16,35 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke};
 use protein_pocket_analyzer::datagen::Rng;
-use protein_pocket_analyzer::{KdTreeConfig, Point3, SplitPolicy, load_structure, pdb};
+use protein_pocket_analyzer::{KdTreeConfig, Point3, RegionKind, SplitPolicy, load_structure, pdb};
 
 use engine::{
-    CompareRow, Engine, HitDiff, IndexKind, Params, QUERY_REPEATS, RunResult, Verdict, diff_sorted,
-    random_in_ball, verdict, work_ratio,
+    CompareRow, Engine, HitDiff, IndexKind, Params, QUERY_REPEATS, RunResult, TraceRun, Verdict,
+    diff_sorted, random_in_ball, verdict, work_ratio,
 };
-use view::{Camera, DRAW_BUDGET, bounding_box, depth_t, in_slab, keep_in_sample, pick_nearest};
+use view::{
+    Camera, DRAW_BUDGET, bounding_box, box_edges, convex_hull, depth_t, in_slab, keep_in_sample,
+    pick_nearest,
+};
 
 const DATA_DIR: &str = "data/raw";
 /// Loaded at startup if present (paths are relative to the repository root).
 const DEFAULT_FILE: &str = "1HSG.pdb";
 const PICK_RADIUS_PX: f32 = 8.0;
 const DIFF_RED: Color32 = Color32::from_rgb(255, 40, 40);
+/// Search-trace colours: scanned with a hit, scanned without a hit, pruned.
+const TRACE_HIT: Color32 = Color32::from_rgba_premultiplied(60, 170, 90, 190);
+const TRACE_EMPTY: Color32 = Color32::from_rgba_premultiplied(60, 90, 130, 140);
+const TRACE_PRUNED: Color32 = Color32::from_rgba_premultiplied(150, 90, 210, 210);
+/// Translucent fill of pruned subtrees: the space the query never looked at.
+const TRACE_PRUNED_FILL: Color32 = Color32::from_rgba_premultiplied(12, 7, 18, 20);
+/// Pruned subtrees are drawn for this many tree levels, starting at the
+/// shallowest level where the query pruned: the largest skipped regions. (At
+/// small r a KD-tree rarely prunes right below the root, so a fixed depth
+/// window would often be empty.)
+const PRUNED_LEVELS: u32 = 3;
+/// At most this many trace boxes are drawn per frame (12 line segments each).
+const TRACE_BOX_BUDGET: usize = 4000;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -84,6 +100,9 @@ struct App {
     /// button press / checkbox toggle, never in the paint loop).
     show_diff: bool,
     diff: Option<HitDiff>,
+    /// "Show search trace" and the trace of the last run (computed in actions).
+    show_trace: bool,
+    trace: Option<TraceRun>,
     /// Ids added by the dynamic demo (drawn in their own color).
     inserted: HashSet<u32>,
     rng: Rng,
@@ -130,6 +149,8 @@ impl App {
             compare: Vec::new(),
             show_diff: false,
             diff: None,
+            show_trace: true,
+            trace: None,
             inserted: HashSet::new(),
             rng: Rng::new(0x0D15_EA5E),
             camera: Camera::default(),
@@ -188,6 +209,7 @@ impl App {
                 self.camera = Camera::fit(lo, hi);
                 self.last = None;
                 self.diff = None;
+                self.trace = None;
                 self.compare.clear();
                 self.inserted.clear();
                 self.model_version += 1;
@@ -206,6 +228,19 @@ impl App {
             self.last = Some(engine.run(self.kind, q, self.radius));
         }
         self.update_diff();
+        self.update_trace();
+    }
+
+    /// Traced run of the selected index on the current query (one extra,
+    /// untimed query; only called from actions).
+    fn update_trace(&mut self) {
+        self.trace = None;
+        if !self.show_trace {
+            return;
+        }
+        if let (Some(engine), Some(q)) = (&self.engine, self.query) {
+            self.trace = Some(engine.trace(self.kind, q, self.radius));
+        }
     }
 
     /// Diff of the last run against BruteForce on the same query (runs
@@ -322,6 +357,7 @@ impl App {
         ui.separator();
 
         ui.strong("2. Index and query");
+        let kind_before = self.kind;
         egui::ComboBox::from_label("index")
             .selected_text(self.kind.name())
             .show_ui(ui, |ui| {
@@ -329,6 +365,10 @@ impl App {
                     ui.selectable_value(&mut self.kind, k, k.name());
                 }
             });
+        if self.kind != kind_before {
+            // Keep result, diff and trace in step with the selected index.
+            self.run_query();
+        }
         ui.add(egui::Slider::new(&mut self.radius, 0.5..=20.0).text("radius (Å)"));
         let num_slots = self.engine.as_ref().map_or(0, Engine::num_slots);
         let mut id = self.query_atom;
@@ -407,6 +447,12 @@ impl App {
             ui.label("view:");
             ui.checkbox(&mut self.hits_only, "Hits only");
             ui.checkbox(&mut self.slab, "Slab");
+            if ui
+                .checkbox(&mut self.show_trace, "Show search trace")
+                .changed()
+            {
+                self.update_trace();
+            }
             if ui.button("Reset view").clicked()
                 && let Some(l) = &self.loaded
             {
@@ -441,6 +487,13 @@ impl App {
                         ui.label(k);
                         ui.monospace(v);
                         ui.end_row();
+                    }
+                    if let Some(t) = &self.trace {
+                        for (k, v) in trace_counters(t) {
+                            ui.label(k);
+                            ui.monospace(v);
+                            ui.end_row();
+                        }
                     }
                 });
         } else {
@@ -631,6 +684,11 @@ impl App {
                 drawn_context += 1;
             }
         }
+        if self.show_trace
+            && let Some(t) = &self.trace
+        {
+            draw_trace(&painter, t, &self.camera, rect);
+        }
         for &(id, p, d) in &self.projection.atoms {
             if is_hit(id) {
                 let t = depth_t(d, radius);
@@ -696,10 +754,168 @@ impl App {
             Color32::GRAY,
         );
 
+        if self.show_trace
+            && let Some(t) = &self.trace
+        {
+            draw_trace_legend(&painter, t, rect);
+        }
+
         if let Some(id) = picked {
             self.select_atom(id);
         }
     }
+}
+
+/// Wireframe boxes of the trace: pruned subtrees first (faint), then scanned
+/// regions without hits, then scanned regions with hits on top.
+fn draw_trace(painter: &egui::Painter, t: &TraceRun, cam: &Camera, rect: Rect) {
+    let layers = [
+        (RegionKind::Pruned, false, TRACE_PRUNED, 1.0),
+        (RegionKind::Scanned, false, TRACE_EMPTY, 1.0),
+        (RegionKind::Scanned, true, TRACE_HIT, 1.5),
+    ];
+    let mut budget = TRACE_BOX_BUDGET;
+    let drawn_depths = pruned_depths(t);
+    for (kind, with_hits, color, width) in layers {
+        let stroke = Stroke::new(width, color);
+        let regions = t.trace.regions.iter().filter(|g| {
+            g.kind == kind
+                && match kind {
+                    RegionKind::Pruned => {
+                        drawn_depths.as_ref().is_some_and(|d| d.contains(&g.depth))
+                    }
+                    RegionKind::Scanned => (g.hits > 0) == with_hits,
+                }
+        });
+        for g in regions {
+            if budget == 0 {
+                return;
+            }
+            budget -= 1;
+            let edges = box_edges(&g.aabb, cam, rect);
+            if kind == RegionKind::Pruned {
+                let corners: Vec<Pos2> = edges.iter().flat_map(|&(a, b)| [a, b]).collect();
+                painter.add(egui::Shape::convex_polygon(
+                    convex_hull(&corners),
+                    TRACE_PRUNED_FILL,
+                    Stroke::NONE,
+                ));
+            }
+            for (a, b) in edges {
+                painter.line_segment([a, b], stroke);
+            }
+        }
+    }
+}
+
+/// Legend and work counters of the trace, top-right of the view.
+fn draw_trace_legend(painter: &egui::Painter, t: &TraceRun, rect: Rect) {
+    let mut rows: Vec<(String, Option<Color32>)> =
+        vec![(format!("Search trace: {}", t.kind.name()), None)];
+    let unit = trace_unit(t.kind);
+    if t.kind == IndexKind::BruteForce {
+        rows.push((
+            format!("scans all {} atoms, nothing is pruned", t.atoms),
+            None,
+        ));
+        rows.push(("box: bounding box of all atoms".into(), Some(TRACE_HIT)));
+    } else {
+        rows.push((format!("{unit} scanned, with a hit"), Some(TRACE_HIT)));
+        rows.push((format!("{unit} scanned, no hit"), Some(TRACE_EMPTY)));
+        if t.kind.uses_kd_config() {
+            let text = match pruned_depths(t) {
+                Some(d) => format!("subtree pruned (largest: depth {}-{})", d.start(), d.end()),
+                None => "subtree pruned (none)".into(),
+            };
+            rows.push((text, Some(TRACE_PRUNED)));
+        }
+    }
+    rows.extend(
+        trace_counters(t)
+            .into_iter()
+            .map(|(k, v)| (format!("{k}: {v}"), None)),
+    );
+    let drawable = drawable_regions(t);
+    if drawable > TRACE_BOX_BUDGET {
+        rows.push((
+            format!("drawing {TRACE_BOX_BUDGET} of {drawable} boxes"),
+            None,
+        ));
+    }
+
+    // Backdrop so the text stays readable over boxes and atoms.
+    const ROW: f32 = 17.0;
+    const WIDTH: f32 = 300.0;
+    let (x, y0) = (rect.right() - WIDTH, rect.top() + 30.0);
+    painter.rect_filled(
+        Rect::from_min_size(
+            Pos2::new(x - 8.0, y0 - 6.0),
+            egui::vec2(WIDTH, rows.len() as f32 * ROW + 10.0),
+        ),
+        4.0,
+        Color32::from_black_alpha(190),
+    );
+    let font = egui::FontId::proportional(13.0);
+    for (i, (text, swatch)) in rows.into_iter().enumerate() {
+        let y = y0 + i as f32 * ROW;
+        if let Some(c) = swatch {
+            let r = Rect::from_min_size(Pos2::new(x, y + 2.0), egui::vec2(12.0, 10.0));
+            painter.rect_stroke(r, 0.0, Stroke::new(2.0, c), egui::StrokeKind::Inside);
+        }
+        painter.text(
+            Pos2::new(x + 18.0, y),
+            egui::Align2::LEFT_TOP,
+            text,
+            font.clone(),
+            Color32::LIGHT_GRAY,
+        );
+    }
+}
+
+/// Number of trace boxes `draw_trace` would draw without the budget.
+fn drawable_regions(t: &TraceRun) -> usize {
+    let depths = pruned_depths(t);
+    t.trace
+        .regions
+        .iter()
+        .filter(|g| {
+            g.kind == RegionKind::Scanned || depths.as_ref().is_some_and(|d| d.contains(&g.depth))
+        })
+        .count()
+}
+
+/// Tree depths of the pruned subtrees that are drawn: `PRUNED_LEVELS` levels
+/// from the shallowest prune. `None` if nothing was pruned.
+fn pruned_depths(t: &TraceRun) -> Option<std::ops::RangeInclusive<u32>> {
+    let min = t.trace.pruned().map(|g| g.depth).min()?;
+    Some(min..=min + PRUNED_LEVELS - 1)
+}
+
+/// What a scanned region is for each index.
+fn trace_unit(kind: IndexKind) -> &'static str {
+    match kind {
+        IndexKind::BruteForce => "atom list",
+        IndexKind::UniformGrid | IndexKind::HashGrid => "cells",
+        IndexKind::KdTree => "leaves",
+        IndexKind::DynamicKdTree => "leaves (+ pending buffer)",
+    }
+}
+
+/// Counters shown next to the trace; atoms tested is `dist_sq_calls`.
+fn trace_counters(t: &TraceRun) -> Vec<(String, String)> {
+    let mut rows = vec![(
+        format!("{} scanned", trace_unit(t.kind)),
+        t.trace.num_scanned().to_string(),
+    )];
+    if t.kind.uses_kd_config() {
+        rows.push(("subtrees pruned".into(), t.trace.num_pruned().to_string()));
+    }
+    rows.push((
+        "atoms tested (dist_sq)".into(),
+        t.stats.dist_sq_calls.to_string(),
+    ));
+    rows.push(("hits".into(), t.hits.len().to_string()));
+    rows
 }
 
 impl eframe::App for App {
