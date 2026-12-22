@@ -25,13 +25,15 @@ use engine::{
 use view::{Camera, DRAW_BUDGET, bounding_box, depth_t, in_slab, keep_in_sample, pick_nearest};
 
 const DATA_DIR: &str = "data/raw";
+/// Loaded at startup if present (paths are relative to the repository root).
+const DEFAULT_FILE: &str = "1HSG.pdb";
 const PICK_RADIUS_PX: f32 = 8.0;
 const DIFF_RED: Color32 = Color32::from_rgb(255, 40, 40);
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 820.0])
+            .with_inner_size([1280.0, 740.0])
             .with_title("Protein Pocket Geometry Analyzer"),
         ..Default::default()
     };
@@ -111,8 +113,8 @@ impl App {
             })
             .collect();
         data_files.sort();
-        Self {
-            path: format!("{DATA_DIR}/1HSG.pdb"),
+        let mut app = Self {
+            path: format!("{DATA_DIR}/{DEFAULT_FILE}"),
             data_files,
             status: Ok("Enter a .pdb / .cif / .cif.gz path and press Load.".into()),
             loaded: None,
@@ -136,7 +138,13 @@ impl App {
             slab_thickness: 6.0,
             model_version: 0,
             projection: Projection::default(),
+        };
+        // Open ready for the demo: 1HSG, r = 8 Å, query near the centre, query
+        // and Compare all already run.
+        if std::path::Path::new(&app.path).is_file() {
+            app.load();
         }
+        app
     }
 
     fn params(&self) -> Params {
@@ -184,6 +192,8 @@ impl App {
                 self.inserted.clear();
                 self.model_version += 1;
                 self.status = Ok(format!("Loaded {} atoms.", points.len()));
+                self.run_query();
+                self.compare_all();
             }
             Err(e) => self.status = Err(format!("Load failed: {e}")),
         }
@@ -244,11 +254,13 @@ impl App {
         }
     }
 
+    /// After an insert/delete: re-run the query and Compare all, so the verdict
+    /// banner shows that the updated dynamic indexes still agree with BruteForce.
     fn after_edit(&mut self, msg: String) {
         self.model_version += 1;
-        self.compare.clear();
         self.status = Ok(msg);
         self.run_query();
+        self.compare_all();
     }
 
     fn select_atom(&mut self, id: u32) {
@@ -395,6 +407,11 @@ impl App {
             ui.label("view:");
             ui.checkbox(&mut self.hits_only, "Hits only");
             ui.checkbox(&mut self.slab, "Slab");
+            if ui.button("Reset view").clicked()
+                && let Some(l) = &self.loaded
+            {
+                self.camera = Camera::fit(l.lo, l.hi);
+            }
             ui.add_enabled(
                 self.slab && !self.hits_only,
                 egui::Slider::new(&mut self.slab_thickness, 1.0..=30.0).text("Å thick"),
@@ -504,26 +521,31 @@ impl App {
         if !dynamic {
             ui.small("Select HashGrid or DynamicKdTree to enable.");
         }
-        ui.add_enabled_ui(dynamic, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Insert random point near query").clicked() {
-                    self.insert_near_query();
-                }
-                if ui.button("Delete selected atom").clicked() {
-                    self.delete_selected();
-                }
-            });
+        let (live, pending, tombstones, cells) = self.engine.as_ref().map_or((0, 0, 0, 0), |e| {
+            let (p, t) = e.dkd_state();
+            (e.live_count(), p, t, e.hash_cells())
         });
-        if let Some(e) = &self.engine {
-            let (pending, tombstones) = e.dkd_state();
+        let inserted = self.inserted.len();
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(dynamic, egui::Button::new("Insert random point near query"))
+                .clicked()
+            {
+                self.insert_near_query();
+            }
+            if ui
+                .add_enabled(dynamic, egui::Button::new("Delete selected atom"))
+                .clicked()
+            {
+                self.delete_selected();
+            }
+            ui.strong(format!("live atoms {live}"));
+            ui.strong(format!("inserted {inserted}"));
+        });
+        if self.engine.is_some() {
+            ui.small("Insert/Delete re-run the query and Compare all.");
             ui.label(format!(
-                "live atoms {}   inserted by demo {}",
-                e.live_count(),
-                self.inserted.len()
-            ));
-            ui.label(format!(
-                "HashGrid: {} occupied cells   DynamicKdTree: {pending} pending, {tombstones} tombstones",
-                e.hash_cells()
+                "HashGrid: {cells} occupied cells   DynamicKdTree: {pending} pending, {tombstones} tombstones"
             ));
         }
     }
@@ -656,8 +678,20 @@ impl App {
         painter.text(
             rect.left_bottom() + egui::vec2(8.0, -8.0),
             egui::Align2::LEFT_BOTTOM,
-            "drag: rotate   scroll: zoom   click: pick query atom   \
+            "drag: rotate   scroll: zoom   click: pick query atom\n\
              orange: hits   red: query + sphere, diff vs brute   blue: inserted",
+            egui::FontId::proportional(13.0),
+            Color32::GRAY,
+        );
+
+        painter.text(
+            rect.right_top() + egui::vec2(-8.0, 8.0),
+            egui::Align2::RIGHT_TOP,
+            format!(
+                "zoom {:.1}x  ({:.1} px/Å)",
+                self.camera.zoom,
+                self.camera.scale(rect)
+            ),
             egui::FontId::proportional(13.0),
             Color32::GRAY,
         );
