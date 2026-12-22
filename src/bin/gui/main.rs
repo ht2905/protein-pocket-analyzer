@@ -1,0 +1,581 @@
+//! Interactive demo: load a structure, run radius queries on any index, view
+//! the hits in a rotatable orthographic projection, compare all indexes, and
+//! insert/delete atoms in the dynamic indexes.
+//!
+//! cargo run --release --bin gui
+//!
+//! Index work runs only in button handlers (see `engine`). The paint loop only
+//! projects and draws; projections are cached until the camera, the view rect or
+//! the atom set changes.
+
+mod engine;
+mod view;
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke};
+use protein_pocket_analyzer::datagen::Rng;
+use protein_pocket_analyzer::{KdTreeConfig, Point3, SplitPolicy, load_structure, pdb};
+
+use engine::{CompareRow, Engine, IndexKind, Params, RunResult, random_in_ball};
+use view::{Camera, bounding_box, pick_nearest};
+
+const DATA_DIR: &str = "data/raw";
+const PICK_RADIUS_PX: f32 = 8.0;
+
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 820.0])
+            .with_title("Protein Pocket Geometry Analyzer"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Protein Pocket Geometry Analyzer",
+        options,
+        Box::new(|_cc| Ok(Box::new(App::new()))),
+    )
+}
+
+/// What was loaded, for the info line.
+struct Loaded {
+    name: String,
+    atoms: usize,
+    lo: Point3,
+    hi: Point3,
+    load_time: Duration,
+}
+
+/// Cached projection of the live atoms, sorted far to near.
+#[derive(Default)]
+struct Projection {
+    key: Option<(Camera, Rect, u64)>,
+    atoms: Vec<(u32, Pos2, f32)>,
+    /// `(id, pos)` for picking.
+    pick: Vec<(u32, Pos2)>,
+}
+
+struct App {
+    path: String,
+    data_files: Vec<String>,
+    status: Result<String, String>,
+    loaded: Option<Loaded>,
+    engine: Option<Engine>,
+
+    kind: IndexKind,
+    radius: f32,
+    cell_size: f32,
+    split: SplitPolicy,
+    leaf_capacity: usize,
+
+    query_atom: u32,
+    query: Option<Point3>,
+
+    last: Option<RunResult>,
+    compare: Vec<CompareRow>,
+    /// Ids added by the dynamic demo (drawn in their own color).
+    inserted: HashSet<u32>,
+    rng: Rng,
+
+    camera: Camera,
+    /// Bumped whenever the atom set changes, to invalidate the projection.
+    model_version: u64,
+    projection: Projection,
+}
+
+impl App {
+    fn new() -> Self {
+        let defaults = Params::default();
+        let mut data_files: Vec<String> = std::fs::read_dir(DATA_DIR)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| {
+                let n = n.to_ascii_lowercase();
+                n.ends_with(".pdb") || n.ends_with(".cif") || n.ends_with(".cif.gz")
+            })
+            .collect();
+        data_files.sort();
+        Self {
+            path: format!("{DATA_DIR}/1HSG.pdb"),
+            data_files,
+            status: Ok("Enter a .pdb / .cif / .cif.gz path and press Load.".into()),
+            loaded: None,
+            engine: None,
+            kind: IndexKind::KdTree,
+            radius: 8.0,
+            cell_size: defaults.cell_size,
+            split: defaults.kd.split_policy,
+            leaf_capacity: defaults.kd.leaf_capacity,
+            query_atom: 0,
+            query: None,
+            last: None,
+            compare: Vec::new(),
+            inserted: HashSet::new(),
+            rng: Rng::new(0x0D15_EA5E),
+            camera: Camera::default(),
+            model_version: 0,
+            projection: Projection::default(),
+        }
+    }
+
+    fn params(&self) -> Params {
+        Params {
+            cell_size: self.cell_size,
+            kd: KdTreeConfig {
+                split_policy: self.split,
+                leaf_capacity: self.leaf_capacity,
+            },
+        }
+    }
+
+    // ---- actions (the only places that touch indexes) ----
+
+    fn load(&mut self) {
+        let t = Instant::now();
+        match load_structure(self.path.trim()) {
+            Ok(atoms) => {
+                let load_time = t.elapsed();
+                let points = pdb::positions(&atoms);
+                let Some((lo, hi)) = bounding_box(points.iter().copied()) else {
+                    self.status = Err("File parsed but contains no atoms.".into());
+                    return;
+                };
+                self.engine = Some(Engine::new(&points, self.params()));
+                self.loaded = Some(Loaded {
+                    name: self.path.trim().to_string(),
+                    atoms: points.len(),
+                    lo,
+                    hi,
+                    load_time,
+                });
+                self.camera = Camera::fit(lo, hi);
+                self.query_atom = 0;
+                self.query = Some(points[0]);
+                self.last = None;
+                self.compare.clear();
+                self.inserted.clear();
+                self.model_version += 1;
+                self.status = Ok(format!("Loaded {} atoms.", points.len()));
+            }
+            Err(e) => self.status = Err(format!("Load failed: {e}")),
+        }
+    }
+
+    fn run_query(&mut self) {
+        let params = self.params();
+        if let (Some(engine), Some(q)) = (self.engine.as_mut(), self.query) {
+            engine.set_params(params);
+            self.last = Some(engine.run(self.kind, q, self.radius));
+        }
+    }
+
+    fn compare_all(&mut self) {
+        let params = self.params();
+        if let (Some(engine), Some(q)) = (self.engine.as_mut(), self.query) {
+            engine.set_params(params);
+            self.compare = engine.compare_all(q, self.radius);
+        }
+    }
+
+    fn insert_near_query(&mut self) {
+        let params = self.params();
+        if let (Some(engine), Some(q)) = (self.engine.as_mut(), self.query) {
+            engine.set_params(params);
+            let p = random_in_ball(&mut self.rng, q, self.radius);
+            let id = engine.insert(p);
+            self.inserted.insert(id);
+            self.after_edit(format!("Inserted atom {id} at {}", fmt_point(p)));
+        }
+    }
+
+    fn delete_selected(&mut self) {
+        let params = self.params();
+        let id = self.query_atom;
+        if let Some(engine) = self.engine.as_mut() {
+            engine.set_params(params);
+            if engine.remove(id) {
+                self.inserted.remove(&id);
+                self.after_edit(format!("Deleted atom {id} (query point kept)."));
+            } else {
+                self.status = Err(format!("Atom {id} is not live."));
+            }
+        }
+    }
+
+    fn after_edit(&mut self, msg: String) {
+        self.model_version += 1;
+        self.compare.clear();
+        self.status = Ok(msg);
+        self.run_query();
+    }
+
+    fn select_atom(&mut self, id: u32) {
+        self.query_atom = id;
+        if let Some(p) = self.engine.as_ref().and_then(|e| e.point(id)) {
+            self.query = Some(p);
+        }
+    }
+
+    // ---- UI ----
+
+    fn controls(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Radius-neighbor queries");
+        ui.separator();
+
+        ui.strong("1. Structure");
+        ui.horizontal(|ui| {
+            ui.text_edit_singleline(&mut self.path);
+            if ui.button("Load").clicked() {
+                self.load();
+            }
+        });
+        if !self.data_files.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                let mut chosen = None;
+                for f in &self.data_files {
+                    if ui.small_button(f.as_str()).clicked() {
+                        chosen = Some(format!("{DATA_DIR}/{f}"));
+                    }
+                }
+                if let Some(path) = chosen {
+                    self.path = path;
+                    self.load();
+                }
+            });
+        }
+        match &self.status {
+            Ok(s) => ui.label(s),
+            Err(s) => ui.colored_label(Color32::LIGHT_RED, s),
+        };
+        if let Some(l) = &self.loaded {
+            ui.label(format!(
+                "{}: {} atoms, parsed in {}",
+                l.name,
+                l.atoms,
+                fmt_dur(l.load_time)
+            ));
+            ui.label(format!(
+                "bbox min {}  max {}",
+                fmt_point(l.lo),
+                fmt_point(l.hi)
+            ));
+            let (dx, dy, dz) = (l.hi.x - l.lo.x, l.hi.y - l.lo.y, l.hi.z - l.lo.z);
+            ui.label(format!("extent {dx:.1} x {dy:.1} x {dz:.1} Å"));
+        }
+        if self.engine.is_none() {
+            return;
+        }
+        ui.separator();
+
+        ui.strong("2. Index and query");
+        egui::ComboBox::from_label("index")
+            .selected_text(self.kind.name())
+            .show_ui(ui, |ui| {
+                for k in IndexKind::ALL {
+                    ui.selectable_value(&mut self.kind, k, k.name());
+                }
+            });
+        ui.add(egui::Slider::new(&mut self.radius, 0.5..=20.0).text("radius (Å)"));
+        let num_slots = self.engine.as_ref().map_or(0, Engine::num_slots);
+        let mut id = self.query_atom;
+        ui.horizontal(|ui| {
+            ui.label("query atom");
+            ui.add(egui::DragValue::new(&mut id).range(0..=num_slots.saturating_sub(1) as u32));
+        });
+        if id != self.query_atom {
+            self.select_atom(id);
+        }
+        let live = self.engine.as_ref().and_then(|e| e.point(self.query_atom));
+        match (live, self.query) {
+            (Some(_), Some(q)) => ui.label(format!("q = {}", fmt_point(q))),
+            (None, Some(q)) => ui.colored_label(
+                Color32::YELLOW,
+                format!("atom deleted; q kept at {}", fmt_point(q)),
+            ),
+            _ => ui.label("no query point"),
+        };
+        ui.small("Tip: click an atom in the view to make it the query.");
+
+        ui.add_enabled_ui(self.kind.uses_cell_size(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label("grid cell size");
+                ui.add(
+                    egui::DragValue::new(&mut self.cell_size)
+                        .range(0.5..=50.0)
+                        .speed(0.1)
+                        .suffix(" Å"),
+                );
+            });
+        });
+        ui.add_enabled_ui(self.kind.uses_kd_config(), |ui| {
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_label("split")
+                    .selected_text(split_name(self.split))
+                    .show_ui(ui, |ui| {
+                        for s in [SplitPolicy::LongestSpread, SplitPolicy::Cyclic] {
+                            ui.selectable_value(&mut self.split, s, split_name(s));
+                        }
+                    });
+                ui.label("leaf");
+                ui.add(egui::DragValue::new(&mut self.leaf_capacity).range(1..=256));
+            });
+        });
+
+        ui.horizontal(|ui| {
+            if ui.button("Run query").clicked() {
+                self.run_query();
+            }
+            if ui.button("Compare all indexes").clicked() {
+                self.compare_all();
+            }
+        });
+        ui.separator();
+
+        ui.strong("3. Result");
+        if let Some(r) = &self.last {
+            egui::Grid::new("result")
+                .num_columns(2)
+                .striped(true)
+                .show(ui, |ui| {
+                    let rows = [
+                        ("index", r.kind.name().to_string()),
+                        ("hits", r.hits.len().to_string()),
+                        ("dist_sq_calls", r.stats.dist_sq_calls.to_string()),
+                        (
+                            "nodes/cells visited",
+                            r.stats.nodes_or_cells_visited.to_string(),
+                        ),
+                        ("build time", fmt_build(r)),
+                        ("query time", fmt_dur(r.query_time)),
+                        ("memory", fmt_mem(r)),
+                    ];
+                    for (k, v) in rows {
+                        ui.label(k);
+                        ui.monospace(v);
+                        ui.end_row();
+                    }
+                });
+        } else {
+            ui.label("Press \"Run query\".");
+        }
+
+        if !self.compare.is_empty() {
+            ui.add_space(6.0);
+            ui.label("All indexes, same query:");
+            egui::Grid::new("compare").striped(true).show(ui, |ui| {
+                for h in [
+                    "index", "hits", "dist_sq", "visited", "build", "query", "memory", "vs brute",
+                ] {
+                    ui.strong(h);
+                }
+                ui.end_row();
+                for row in &self.compare {
+                    let r = &row.result;
+                    ui.label(r.kind.name());
+                    ui.monospace(r.hits.len().to_string());
+                    ui.monospace(r.stats.dist_sq_calls.to_string());
+                    ui.monospace(r.stats.nodes_or_cells_visited.to_string());
+                    ui.monospace(fmt_build(r));
+                    ui.monospace(fmt_dur(r.query_time));
+                    ui.monospace(fmt_mem(r));
+                    if row.matches_brute {
+                        ui.colored_label(Color32::LIGHT_GREEN, "ok");
+                    } else {
+                        ui.colored_label(Color32::RED, "MISMATCH");
+                    }
+                    ui.end_row();
+                }
+            });
+            if self.compare.iter().any(|r| !r.matches_brute) {
+                ui.colored_label(Color32::RED, "At least one index differs from BruteForce!");
+            }
+            ui.small("memory: index arrays only; * includes the index's own point copy.");
+            ui.small(
+                "build of HashGrid/DynamicKdTree: last full rebuild (they are updated in place).",
+            );
+        }
+        ui.separator();
+
+        ui.strong("4. Dynamic demo");
+        let dynamic = self.kind.is_dynamic();
+        if !dynamic {
+            ui.small("Select HashGrid or DynamicKdTree to enable.");
+        }
+        ui.add_enabled_ui(dynamic, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Insert random point near query").clicked() {
+                    self.insert_near_query();
+                }
+                if ui.button("Delete selected atom").clicked() {
+                    self.delete_selected();
+                }
+            });
+        });
+        if let Some(e) = &self.engine {
+            let (pending, tombstones) = e.dkd_state();
+            ui.label(format!(
+                "live atoms {}   inserted by demo {}",
+                e.live_count(),
+                self.inserted.len()
+            ));
+            ui.label(format!(
+                "HashGrid: {} occupied cells   DynamicKdTree: {pending} pending, {tombstones} tombstones",
+                e.hash_cells()
+            ));
+        }
+    }
+
+    fn view(&mut self, ui: &mut egui::Ui) {
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+        let rect = resp.rect;
+        painter.rect_filled(rect, 0.0, Color32::from_gray(18));
+        let Some(engine) = &self.engine else {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Load a structure to begin.",
+                egui::FontId::proportional(18.0),
+                Color32::GRAY,
+            );
+            return;
+        };
+
+        // Camera input.
+        if resp.dragged() {
+            let d = resp.drag_delta();
+            self.camera.rotate(d.x, d.y);
+        }
+        if resp.hovered() {
+            let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 {
+                self.camera.zoom_by(scroll);
+            }
+        }
+
+        // Re-project only when something visible changed.
+        let key = (self.camera, rect, self.model_version);
+        if self.projection.key != Some(key) {
+            let cam = self.camera;
+            let mut atoms: Vec<(u32, Pos2, f32)> = engine
+                .live()
+                .map(|(id, p)| {
+                    let (s, d) = cam.project(p, rect);
+                    (id, s, d)
+                })
+                .collect();
+            atoms.sort_by(|a, b| a.2.total_cmp(&b.2));
+            self.projection.pick = atoms.iter().map(|&(id, p, _)| (id, p)).collect();
+            self.projection.atoms = atoms;
+            self.projection.key = Some(key);
+        }
+
+        // Picking (display work only, not counted in QueryStats).
+        let mut picked = None;
+        if resp.clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            picked = pick_nearest(&self.projection.pick, pos, PICK_RADIUS_PX);
+        }
+
+        // Atoms back to front, shaded by depth; hits drawn on top.
+        let hits: &[u32] = self.last.as_ref().map_or(&[], |r| &r.hits);
+        let is_hit = |id: u32| hits.binary_search(&id).is_ok();
+        let depth_range = self.camera.radius.max(1e-3);
+        for &(id, p, d) in &self.projection.atoms {
+            if is_hit(id) {
+                continue;
+            }
+            let color = if self.inserted.contains(&id) {
+                Color32::from_rgb(80, 200, 255)
+            } else {
+                let t = (0.5 + 0.5 * d / depth_range).clamp(0.0, 1.0);
+                Color32::from_gray((60.0 + 110.0 * t) as u8)
+            };
+            painter.circle_filled(p, 1.5, color);
+        }
+        for &(id, p, _) in &self.projection.atoms {
+            if is_hit(id) {
+                painter.circle_filled(p, 3.0, Color32::from_rgb(255, 170, 40));
+            }
+        }
+
+        // Query point and the outline of the query sphere (orthographic: a circle).
+        if let Some(q) = self.query {
+            let (c, _) = self.camera.project(q, rect);
+            let s = self.camera.scale(rect);
+            let red = Stroke::new(1.5, Color32::from_rgb(255, 60, 60));
+            painter.circle_stroke(
+                c,
+                self.radius * s,
+                Stroke::new(1.0, Color32::from_rgb(255, 60, 60)),
+            );
+            painter.line_segment([c - egui::vec2(7.0, 0.0), c + egui::vec2(7.0, 0.0)], red);
+            painter.line_segment([c - egui::vec2(0.0, 7.0), c + egui::vec2(0.0, 7.0)], red);
+        }
+
+        painter.text(
+            rect.left_bottom() + egui::vec2(8.0, -8.0),
+            egui::Align2::LEFT_BOTTOM,
+            "drag: rotate   scroll: zoom   click: pick query atom   \
+             orange: hits   red: query + sphere   blue: inserted",
+            egui::FontId::proportional(13.0),
+            Color32::GRAY,
+        );
+
+        if let Some(id) = picked {
+            self.select_atom(id);
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::Panel::left("controls")
+            .default_size(430.0)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.controls(ui));
+            });
+        egui::CentralPanel::default().show(ui, |ui| self.view(ui));
+    }
+}
+
+fn split_name(s: SplitPolicy) -> &'static str {
+    match s {
+        SplitPolicy::LongestSpread => "LongestSpread",
+        SplitPolicy::Cyclic => "Cyclic",
+    }
+}
+
+fn fmt_point(p: Point3) -> String {
+    format!("({:.2}, {:.2}, {:.2})", p.x, p.y, p.z)
+}
+
+fn fmt_dur(d: Duration) -> String {
+    let us = d.as_secs_f64() * 1e6;
+    if us < 1000.0 {
+        format!("{us:.1} µs")
+    } else {
+        format!("{:.2} ms", us / 1000.0)
+    }
+}
+
+fn fmt_build(r: &RunResult) -> String {
+    if r.kind.is_dynamic() {
+        format!("{} (last)", fmt_dur(r.build_time))
+    } else {
+        fmt_dur(r.build_time)
+    }
+}
+
+fn fmt_mem(r: &RunResult) -> String {
+    let kib = r.memory_bytes as f64 / 1024.0;
+    let star = if r.kind.memory_includes_points() {
+        "*"
+    } else {
+        ""
+    };
+    format!("{kib:.1} KiB{star}")
+}
