@@ -15,6 +15,7 @@
 use std::time::{Duration, Instant};
 
 use protein_pocket_analyzer::datagen::Rng;
+use protein_pocket_analyzer::point::dist_sq;
 use protein_pocket_analyzer::{
     BruteForce, DEFAULT_REBUILD_RATIO, DynamicIndex, DynamicKdTree, HashGrid, KdTree, KdTreeConfig,
     Point3, QueryStats, SpatialIndex, UniformGrid,
@@ -223,19 +224,20 @@ impl Engine {
     }
 
     /// Runs one radius query on `kind`. Index work happens only here.
+    /// Hits and counters come from the first query; `query_time` is the median
+    /// of `QUERY_REPEATS` further timed queries (single timings of a few µs are
+    /// mostly noise).
     pub fn run(&self, kind: IndexKind, q: Point3, r: f32) -> RunResult {
         let mut stats = QueryStats::default();
         let mut hits = Vec::new();
         let (build_time, query_time, memory_bytes) = match kind {
             IndexKind::HashGrid => {
-                let t = Instant::now();
-                self.hash.radius_query(q, r, &mut hits, &mut stats);
-                (self.hash_build, t.elapsed(), self.hash.memory_bytes())
+                let qt = timed_queries(&self.hash, q, r, &mut hits, &mut stats);
+                (self.hash_build, qt, self.hash.memory_bytes())
             }
             IndexKind::DynamicKdTree => {
-                let t = Instant::now();
-                self.dkd.radius_query(q, r, &mut hits, &mut stats);
-                (self.dkd_build, t.elapsed(), self.dkd.memory_bytes())
+                let qt = timed_queries(&self.dkd, q, r, &mut hits, &mut stats);
+                (self.dkd_build, qt, self.dkd.memory_bytes())
             }
             IndexKind::BruteForce => self.run_static(&mut hits, &mut stats, q, r, |pts| {
                 (BruteForce::build(pts), |_: &BruteForce| 0usize)
@@ -280,9 +282,7 @@ impl Engine {
         let t = Instant::now();
         let (index, memory) = build(&pts);
         let build_time = t.elapsed();
-        let t = Instant::now();
-        index.radius_query(q, r, hits, stats);
-        let query_time = t.elapsed();
+        let query_time = timed_queries(&index, q, r, hits, stats);
         // Monotone map (ids ascending), so the result stays sorted.
         for h in hits.iter_mut() {
             *h = ids[*h as usize];
@@ -309,6 +309,123 @@ impl Engine {
             })
             .collect()
     }
+
+    /// Live atom nearest to `p` (lowest id on ties), `None` if no atom is live.
+    /// GUI setup only: a plain O(n) scan with the uncounted `dist_sq`, not a
+    /// measured query.
+    pub fn nearest_live_to(&self, p: Point3) -> Option<u32> {
+        self.live()
+            .map(|(id, a)| (dist_sq(a, p), id))
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+            .map(|(_, id)| id)
+    }
+}
+
+/// Timed repeats behind `RunResult::query_time`.
+pub const QUERY_REPEATS: usize = 20;
+
+/// One counted query into `hits`/`stats`, then `QUERY_REPEATS` timed queries
+/// whose work goes to a scratch counter. Returns the median time.
+fn timed_queries<I: SpatialIndex>(
+    index: &I,
+    q: Point3,
+    r: f32,
+    hits: &mut Vec<u32>,
+    stats: &mut QueryStats,
+) -> Duration {
+    index.radius_query(q, r, hits, stats);
+    let mut scratch_out = Vec::with_capacity(hits.len());
+    let mut scratch = QueryStats::default();
+    let mut times: Vec<Duration> = (0..QUERY_REPEATS)
+        .map(|_| {
+            let t = Instant::now();
+            index.radius_query(q, r, &mut scratch_out, &mut scratch);
+            t.elapsed()
+        })
+        .collect();
+    median(&mut times)
+}
+
+/// Median; for an even count the upper of the two middle values (as in
+/// `bench.rs`). Zero for an empty slice.
+pub fn median(v: &mut [Duration]) -> Duration {
+    if v.is_empty() {
+        return Duration::ZERO;
+    }
+    v.sort_unstable();
+    v[v.len() / 2]
+}
+
+/// Outcome of "Compare all".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Every index returned BruteForce's hit set.
+    AllAgree { indexes: usize, hits: usize },
+    /// Names of the indexes whose hit set differs.
+    Mismatch(Vec<&'static str>),
+}
+
+pub fn verdict(rows: &[CompareRow]) -> Verdict {
+    let bad: Vec<&'static str> = rows
+        .iter()
+        .filter(|r| !r.matches_brute)
+        .map(|r| r.result.kind.name())
+        .collect();
+    if bad.is_empty() {
+        let hits = rows.first().map_or(0, |r| r.result.hits.len());
+        Verdict::AllAgree {
+            indexes: rows.len(),
+            hits,
+        }
+    } else {
+        Verdict::Mismatch(bad)
+    }
+}
+
+/// How many times fewer distance computations than BruteForce:
+/// `brute_calls / index_calls`. `None` if the index made no calls.
+pub fn work_ratio(brute_calls: u64, index_calls: u64) -> Option<f64> {
+    (index_calls > 0).then(|| brute_calls as f64 / index_calls as f64)
+}
+
+/// Symmetric difference of an index's hits against BruteForce's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HitDiff {
+    /// In BruteForce's result but not in the index's (false negatives).
+    pub missing: Vec<u32>,
+    /// In the index's result but not in BruteForce's (false positives).
+    pub extra: Vec<u32>,
+}
+
+impl HitDiff {
+    pub fn is_empty(&self) -> bool {
+        self.missing.is_empty() && self.extra.is_empty()
+    }
+}
+
+/// Merge walk over two ascending lists: O(a + b) time, no hashing.
+pub fn diff_sorted(index_hits: &[u32], brute_hits: &[u32]) -> HitDiff {
+    let mut d = HitDiff::default();
+    let (mut i, mut j) = (0, 0);
+    while i < index_hits.len() && j < brute_hits.len() {
+        match index_hits[i].cmp(&brute_hits[j]) {
+            std::cmp::Ordering::Equal => {
+                i += 1;
+                j += 1;
+            }
+            std::cmp::Ordering::Less => {
+                d.extra.push(index_hits[i]);
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                d.missing.push(brute_hits[j]);
+                j += 1;
+            }
+        }
+    }
+    d.extra.extend_from_slice(&index_hits[i..]);
+    d.missing.extend_from_slice(&brute_hits[j..]);
+    d
 }
 
 /// Uniform random point in the ball of radius `r` around `q` (rejection
@@ -332,7 +449,6 @@ mod tests {
     use super::*;
     use protein_pocket_analyzer::SplitPolicy;
     use protein_pocket_analyzer::datagen::uniform_points;
-    use protein_pocket_analyzer::point::dist_sq;
 
     fn engine(n: usize, seed: u64) -> (Engine, Rng) {
         let mut rng = Rng::new(seed);
@@ -468,5 +584,93 @@ mod tests {
             assert!(dist_sq(random_in_ball(&mut rng, q, 4.0), q) <= 16.0 + 1e-3);
         }
         assert_eq!(random_in_ball(&mut rng, q, 0.0), q);
+    }
+
+    #[test]
+    fn diff_sorted_cases() {
+        assert!(diff_sorted(&[1, 4, 9], &[1, 4, 9]).is_empty());
+        assert!(diff_sorted(&[], &[]).is_empty());
+        let d = diff_sorted(&[1, 9], &[1, 4, 9]);
+        assert_eq!((d.missing, d.extra), (vec![4], vec![]));
+        let d = diff_sorted(&[0, 1, 4, 9], &[1, 4]);
+        assert_eq!((d.missing, d.extra), (vec![], vec![0, 9]));
+        let d = diff_sorted(&[2, 3, 7], &[3, 5, 8]);
+        assert_eq!((d.missing, d.extra), (vec![5, 8], vec![2, 7]));
+        let d = diff_sorted(&[], &[6, 7]);
+        assert_eq!((d.missing, d.extra), (vec![6, 7], vec![]));
+    }
+
+    #[test]
+    fn verdict_agree_and_mismatch() {
+        let (e, _) = engine(800, 21);
+        let q = e.point(3).unwrap();
+        let mut rows = e.compare_all(q, 6.0);
+        let n = rows[0].result.hits.len();
+        assert_eq!(
+            verdict(&rows),
+            Verdict::AllAgree {
+                indexes: 5,
+                hits: n
+            }
+        );
+        rows[1].matches_brute = false;
+        rows[3].matches_brute = false;
+        assert_eq!(
+            verdict(&rows),
+            Verdict::Mismatch(vec!["UniformGrid", "KdTree"])
+        );
+    }
+
+    #[test]
+    fn verdict_still_agrees_after_edits() {
+        let (mut e, mut rng) = engine(800, 23);
+        let q = e.point(7).unwrap();
+        for i in 0..40 {
+            e.insert(random_in_ball(&mut rng, q, 6.0));
+            e.remove(i * 5);
+        }
+        assert!(matches!(
+            verdict(&e.compare_all(q, 6.0)),
+            Verdict::AllAgree { .. }
+        ));
+    }
+
+    #[test]
+    fn work_ratio_values() {
+        assert_eq!(work_ratio(1000, 100), Some(10.0));
+        assert_eq!(work_ratio(1000, 1000), Some(1.0));
+        assert_eq!(work_ratio(1000, 0), None);
+    }
+
+    #[test]
+    fn median_odd_even_empty() {
+        let ms = Duration::from_millis;
+        assert_eq!(median(&mut [ms(5), ms(1), ms(3)]), ms(3));
+        assert_eq!(median(&mut [ms(4), ms(1), ms(3), ms(2)]), ms(3));
+        assert_eq!(median(&mut []), Duration::ZERO);
+    }
+
+    #[test]
+    fn nearest_live_skips_deleted() {
+        let pts = [
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(5.0, 0.0, 0.0),
+        ];
+        let mut e = Engine::new(&pts, Params::default());
+        let c = Point3::new(0.9, 0.0, 0.0);
+        assert_eq!(e.nearest_live_to(c), Some(1));
+        e.remove(1);
+        assert_eq!(e.nearest_live_to(c), Some(0));
+        e.remove(0);
+        e.remove(2);
+        assert_eq!(e.nearest_live_to(c), None);
+    }
+
+    #[test]
+    fn counters_come_from_one_query() {
+        let (e, _) = engine(400, 27);
+        let r = e.run(IndexKind::BruteForce, Point3::default(), 4.0);
+        assert_eq!(r.stats.dist_sq_calls, 400);
     }
 }

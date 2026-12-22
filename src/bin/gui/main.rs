@@ -14,15 +14,19 @@ mod view;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke};
+use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke};
 use protein_pocket_analyzer::datagen::Rng;
 use protein_pocket_analyzer::{KdTreeConfig, Point3, SplitPolicy, load_structure, pdb};
 
-use engine::{CompareRow, Engine, IndexKind, Params, RunResult, random_in_ball};
+use engine::{
+    CompareRow, Engine, HitDiff, IndexKind, Params, QUERY_REPEATS, RunResult, Verdict, diff_sorted,
+    random_in_ball, verdict, work_ratio,
+};
 use view::{Camera, bounding_box, pick_nearest};
 
 const DATA_DIR: &str = "data/raw";
 const PICK_RADIUS_PX: f32 = 8.0;
+const DIFF_RED: Color32 = Color32::from_rgb(255, 40, 40);
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -74,6 +78,10 @@ struct App {
 
     last: Option<RunResult>,
     compare: Vec<CompareRow>,
+    /// "Show diff vs BruteForce" and the diff of the last run (computed on
+    /// button press / checkbox toggle, never in the paint loop).
+    show_diff: bool,
+    diff: Option<HitDiff>,
     /// Ids added by the dynamic demo (drawn in their own color).
     inserted: HashSet<u32>,
     rng: Rng,
@@ -113,6 +121,8 @@ impl App {
             query: None,
             last: None,
             compare: Vec::new(),
+            show_diff: false,
+            diff: None,
             inserted: HashSet::new(),
             rng: Rng::new(0x0D15_EA5E),
             camera: Camera::default(),
@@ -143,7 +153,15 @@ impl App {
                     self.status = Err("File parsed but contains no atoms.".into());
                     return;
                 };
-                self.engine = Some(Engine::new(&points, self.params()));
+                let engine = Engine::new(&points, self.params());
+                let center = Point3::new(
+                    0.5 * (lo.x + hi.x),
+                    0.5 * (lo.y + hi.y),
+                    0.5 * (lo.z + hi.z),
+                );
+                self.query_atom = engine.nearest_live_to(center).unwrap_or(0);
+                self.query = engine.point(self.query_atom);
+                self.engine = Some(engine);
                 self.loaded = Some(Loaded {
                     name: self.path.trim().to_string(),
                     atoms: points.len(),
@@ -152,9 +170,8 @@ impl App {
                     load_time,
                 });
                 self.camera = Camera::fit(lo, hi);
-                self.query_atom = 0;
-                self.query = Some(points[0]);
                 self.last = None;
+                self.diff = None;
                 self.compare.clear();
                 self.inserted.clear();
                 self.model_version += 1;
@@ -169,6 +186,20 @@ impl App {
         if let (Some(engine), Some(q)) = (self.engine.as_mut(), self.query) {
             engine.set_params(params);
             self.last = Some(engine.run(self.kind, q, self.radius));
+        }
+        self.update_diff();
+    }
+
+    /// Diff of the last run against BruteForce on the same query (runs
+    /// BruteForce once more; only called from actions).
+    fn update_diff(&mut self) {
+        self.diff = None;
+        if !self.show_diff {
+            return;
+        }
+        if let (Some(engine), Some(q), Some(last)) = (&self.engine, self.query, &self.last) {
+            let brute = engine.run(IndexKind::BruteForce, q, self.radius);
+            self.diff = Some(diff_sorted(&last.hits, &brute.hits));
         }
     }
 
@@ -332,6 +363,24 @@ impl App {
                 self.compare_all();
             }
         });
+        if ui
+            .checkbox(&mut self.show_diff, "Show diff vs BruteForce")
+            .changed()
+        {
+            self.update_diff();
+        }
+        if let Some(d) = &self.diff {
+            let text = format!(
+                "missing {}, extra {} (vs BruteForce)",
+                d.missing.len(),
+                d.extra.len()
+            );
+            if d.is_empty() {
+                ui.colored_label(Color32::LIGHT_GREEN, text);
+            } else {
+                ui.colored_label(DIFF_RED, text);
+            }
+        }
         ui.separator();
 
         ui.strong("3. Result");
@@ -349,7 +398,7 @@ impl App {
                             r.stats.nodes_or_cells_visited.to_string(),
                         ),
                         ("build time", fmt_build(r)),
-                        ("query time", fmt_dur(r.query_time)),
+                        ("query time (median)", fmt_dur(r.query_time)),
                         ("memory", fmt_mem(r)),
                     ];
                     for (k, v) in rows {
@@ -364,10 +413,38 @@ impl App {
 
         if !self.compare.is_empty() {
             ui.add_space(6.0);
-            ui.label("All indexes, same query:");
+            match verdict(&self.compare) {
+                Verdict::AllAgree { indexes, hits } => ui.label(
+                    RichText::new(format!(
+                        "All {indexes} indexes agree with BruteForce: {hits} hits"
+                    ))
+                    .size(18.0)
+                    .strong()
+                    .color(Color32::LIGHT_GREEN),
+                ),
+                Verdict::Mismatch(names) => ui.label(
+                    RichText::new(format!("MISMATCH: {}", names.join(", ")))
+                        .size(18.0)
+                        .strong()
+                        .color(DIFF_RED),
+                ),
+            };
+            let brute_calls = self
+                .compare
+                .iter()
+                .find(|r| r.result.kind == IndexKind::BruteForce)
+                .map_or(0, |r| r.result.stats.dist_sq_calls);
             egui::Grid::new("compare").striped(true).show(ui, |ui| {
                 for h in [
-                    "index", "hits", "dist_sq", "visited", "build", "query", "memory", "vs brute",
+                    "index",
+                    "hits",
+                    "dist_sq",
+                    "fewer dist calls",
+                    "visited",
+                    "build",
+                    "query",
+                    "memory",
+                    "vs brute",
                 ] {
                     ui.strong(h);
                 }
@@ -377,6 +454,10 @@ impl App {
                     ui.label(r.kind.name());
                     ui.monospace(r.hits.len().to_string());
                     ui.monospace(r.stats.dist_sq_calls.to_string());
+                    ui.monospace(match work_ratio(brute_calls, r.stats.dist_sq_calls) {
+                        Some(x) => format!("{x:.1}x"),
+                        None => "n/a".into(),
+                    });
                     ui.monospace(r.stats.nodes_or_cells_visited.to_string());
                     ui.monospace(fmt_build(r));
                     ui.monospace(fmt_dur(r.query_time));
@@ -389,9 +470,9 @@ impl App {
                     ui.end_row();
                 }
             });
-            if self.compare.iter().any(|r| !r.matches_brute) {
-                ui.colored_label(Color32::RED, "At least one index differs from BruteForce!");
-            }
+            ui.small(format!(
+                "query = median of {QUERY_REPEATS} runs; counters from a single run."
+            ));
             ui.small("memory: index arrays only; * includes the index's own point copy.");
             ui.small(
                 "build of HashGrid/DynamicKdTree: last full rebuild (they are updated in place).",
@@ -502,6 +583,17 @@ impl App {
             }
         }
 
+        // Diff atoms (missing or extra vs BruteForce) in red, on top of everything.
+        if let Some(d) = &self.diff {
+            for &id in d.missing.iter().chain(&d.extra) {
+                if let Some(p) = engine.point(id) {
+                    let (c, _) = self.camera.project(p, rect);
+                    painter.circle_filled(c, 3.5, DIFF_RED);
+                    painter.circle_stroke(c, 7.0, Stroke::new(1.5, DIFF_RED));
+                }
+            }
+        }
+
         // Query point and the outline of the query sphere (orthographic: a circle).
         if let Some(q) = self.query {
             let (c, _) = self.camera.project(q, rect);
@@ -520,7 +612,7 @@ impl App {
             rect.left_bottom() + egui::vec2(8.0, -8.0),
             egui::Align2::LEFT_BOTTOM,
             "drag: rotate   scroll: zoom   click: pick query atom   \
-             orange: hits   red: query + sphere   blue: inserted",
+             orange: hits   red: query + sphere, diff vs brute   blue: inserted",
             egui::FontId::proportional(13.0),
             Color32::GRAY,
         );
