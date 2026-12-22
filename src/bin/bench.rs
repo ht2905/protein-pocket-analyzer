@@ -1,99 +1,158 @@
-//! Benchmark sweep over distribution, N and radius; writes one CSV row per run.
+//! Report benchmark runner: writes one CSV per suite plus meta.txt.
 //!
-//! cargo run --release --bin bench -- [output.csv] [--quick] [--no-verify]
+//! cargo run --release --bin bench -- [--suite all|scaling|real|grid|kdtree|dynamic]
+//!                                    [--out DIR] [--quick]
+//!
+//! Defaults: --suite all --out results/. Every query of every index is checked
+//! against BruteForce; a mismatch aborts the run. See README.md for the columns.
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Instant;
 
-use protein_pocket_analyzer::bench::{
-    BenchResult, CSV_HEADER, bench_index_opts, bench_index_with, csv_row,
+use protein_pocket_analyzer::report::{
+    Config, SEED, suite_dynamic, suite_grid, suite_kdtree, suite_real, suite_scaling,
 };
-use protein_pocket_analyzer::datagen::{Rng, clustered_points, random_queries, uniform_points};
-use protein_pocket_analyzer::{BruteForce, KdTree, Point3, UniformGrid};
 
-const SEED: u64 = 0x5EED_1234_ABCD_0001;
-const NUM_CLUSTERS: usize = 8;
+type Suite = fn(Config) -> String;
 
-/// Runs every index on identical inputs.
-fn run_all(
-    points: &[Point3],
-    queries: &[Point3],
-    r: f32,
-    verify: bool,
-) -> Vec<(&'static str, BenchResult)> {
-    vec![
-        (
-            "BruteForce",
-            bench_index_opts::<BruteForce>(points, queries, r, verify),
-        ),
-        (
-            "UniformGrid",
-            bench_index_with(
-                |p| UniformGrid::with_cell_size(p, r),
-                points,
-                queries,
-                r,
-                verify,
-            ),
-        ),
-        (
-            "KdTree",
-            bench_index_opts::<KdTree>(points, queries, r, verify),
-        ),
-    ]
+/// (CLI name, output file, runner), in run order.
+const SUITES: [(&str, &str, Suite); 5] = [
+    ("scaling", "scaling.csv", suite_scaling),
+    ("real", "real.csv", suite_real),
+    ("grid", "grid_sweep.csv", suite_grid),
+    ("kdtree", "kdtree_sweep.csv", suite_kdtree),
+    ("dynamic", "dynamic.csv", suite_dynamic),
+];
+
+fn usage() -> ! {
+    eprintln!("usage: bench [--suite all|scaling|real|grid|kdtree|dynamic] [--out DIR] [--quick]");
+    std::process::exit(2);
+}
+
+/// First line of a command's stdout, or "unknown".
+fn command_line(cmd: &str, args: &[&str]) -> String {
+    Command::new(cmd)
+        .args(args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .next()
+                .map(|l| l.trim().to_string())
+        })
+        .filter(|l| !l.is_empty())
+        .unwrap_or_else(|| "unknown".into())
+}
+
+/// CPU model by the cheapest source per OS; "unknown" if none works.
+fn cpu_model() -> String {
+    if cfg!(target_os = "windows") {
+        // Registry name, e.g. "AMD Ryzen 7 5800H with Radeon Graphics".
+        let out = Command::new("reg")
+            .args([
+                "query",
+                r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+                "/v",
+                "ProcessorNameString",
+            ])
+            .output();
+        if let Ok(o) = out {
+            let text = String::from_utf8_lossy(&o.stdout);
+            if let Some(name) = text
+                .lines()
+                .find_map(|l| l.split("REG_SZ").nth(1))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return name.to_string();
+            }
+        }
+        std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_else(|_| "unknown".into())
+    } else if cfg!(target_os = "macos") {
+        command_line("sysctl", &["-n", "machdep.cpu.brand_string"])
+    } else {
+        std::fs::read_to_string("/proc/cpuinfo")
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("model name"))
+                    .and_then(|l| l.split(':').nth(1))
+                    .map(|m| m.trim().to_string())
+            })
+            .unwrap_or_else(|| "unknown".into())
+    }
 }
 
 fn main() {
-    let mut path = "results/bench.csv".to_string();
-    let (mut quick, mut verify) = (false, true);
-    for a in std::env::args().skip(1) {
+    let mut suite = "all".to_string();
+    let mut out = PathBuf::from("results");
+    let mut quick = false;
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
         match a.as_str() {
             "--quick" => quick = true,
-            "--no-verify" => verify = false,
-            _ => path = a,
+            "--suite" => suite = args.next().unwrap_or_else(|| usage()),
+            "--out" => out = args.next().unwrap_or_else(|| usage()).into(),
+            _ => usage(),
         }
     }
-    if cfg!(debug_assertions) {
+    let selected: Vec<_> = SUITES
+        .iter()
+        .filter(|(name, _, _)| suite == "all" || suite == *name)
+        .collect();
+    if selected.is_empty() {
+        usage();
+    }
+    let profile = if cfg!(debug_assertions) {
         eprintln!("warning: debug build, timings are meaningless; use --release");
-    }
-
-    let (sizes, radii, num_queries): (&[usize], &[f32], usize) = if quick {
-        (&[1_000, 2_000], &[4.0, 8.0], 100)
+        "debug"
     } else {
-        (
-            &[1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000],
-            &[2.0, 4.0, 6.0, 8.0, 12.0],
-            1_000,
-        )
+        "release"
     };
+    std::fs::create_dir_all(&out).expect("create output directory");
 
-    let mut csv = format!("{CSV_HEADER}\n");
-    for dist in ["uniform", "clustered"] {
-        for &n in sizes {
-            // Data and queries are shared by all indices and radii.
-            let mut rng = Rng::new(SEED ^ n as u64);
-            let points = if dist == "uniform" {
-                uniform_points(n, &mut rng)
-            } else {
-                clustered_points(n, NUM_CLUSTERS, &mut rng)
-            };
-            let queries = random_queries(&points, num_queries, &mut rng);
-            for &r in radii {
-                for (name, res) in run_all(&points, &queries, r, verify) {
-                    let row = csv_row(name, dist, &res);
-                    eprintln!("{row}");
-                    writeln!(csv, "{row}").unwrap();
-                }
-            }
-        }
+    let cfg = Config { quick };
+    let start = Instant::now();
+    let mut timings = String::new();
+    for (name, file, run) in selected {
+        let t = Instant::now();
+        let csv = run(cfg);
+        let path = out.join(file);
+        std::fs::write(&path, csv).expect("write CSV");
+        let secs = t.elapsed().as_secs_f64();
+        eprintln!("wrote {} ({secs:.1} s)", path.display());
+        writeln!(timings, "suite_{name}_s: {secs:.1}").unwrap();
     }
+    let total = start.elapsed().as_secs_f64();
 
-    if let Some(dir) = Path::new(&path)
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-    {
-        std::fs::create_dir_all(dir).expect("create output directory");
-    }
-    std::fs::write(&path, csv).expect("write CSV");
-    eprintln!("wrote {path}");
+    let mut meta = String::new();
+    writeln!(meta, "cpu: {}", cpu_model()).unwrap();
+    let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
+    writeln!(meta, "logical_cores: {cores}").unwrap();
+    writeln!(
+        meta,
+        "os_arch: {} {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
+    .unwrap();
+    writeln!(meta, "rustc: {}", command_line("rustc", &["--version"])).unwrap();
+    writeln!(
+        meta,
+        "git_commit: {}",
+        command_line("git", &["rev-parse", "HEAD"])
+    )
+    .unwrap();
+    writeln!(meta, "profile: {profile}").unwrap();
+    writeln!(meta, "seed: {SEED:#018x}").unwrap();
+    writeln!(meta, "quick: {quick}").unwrap();
+    writeln!(meta, "suite: {suite}").unwrap();
+    meta.push_str(&timings);
+    writeln!(meta, "total_s: {total:.1}").unwrap();
+    std::fs::write(out.join("meta.txt"), &meta).expect("write meta.txt");
+    eprint!("{meta}");
 }
