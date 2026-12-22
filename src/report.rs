@@ -13,12 +13,13 @@ use std::time::Instant;
 
 use crate::brute::BruteForce;
 use crate::datagen::{Rng, clustered_points, needle_points, random_queries, uniform_points};
+use crate::dynamic_kdtree::{DEFAULT_REBUILD_RATIO, DynamicKdTree};
 use crate::grid::UniformGrid;
-use crate::hashgrid::HashGrid;
+use crate::hashgrid::{DynamicIndex, HashGrid};
 use crate::index::{QueryStats, SpatialIndex};
 use crate::kdtree::{KdTree, KdTreeConfig, SplitPolicy};
 use crate::pdb::{load_structure, positions};
-use crate::point::Point3;
+use crate::point::{Point3, dist_sq};
 
 /// Base seed of every dataset, query set and operation sequence.
 pub const SEED: u64 = 0x5EED_2026_BE7C_0001;
@@ -515,6 +516,275 @@ pub fn suite_kdtree(cfg: Config) -> String {
     to_csv(STATIC_HEADER, rows)
 }
 
+// ---------------------------------------------------------------------------
+// Dynamic workload suite
+// ---------------------------------------------------------------------------
+
+/// Header of dynamic.csv.
+///
+/// - `total_ms`: median over `REPEATS` of the whole op sequence (index built
+///   beforehand, untimed); `amortized_us_per_op = total_ms * 1000 / ops`.
+/// - `insert_us`, `delete_us`, `query_us`: mean per op kind from a separate
+///   pass that times each op alone.
+/// - `rebuilds`: full rebuilds during the sequence (DynamicKdTree; HashGrid
+///   never rebuilds, its updates are local, so 0).
+/// - `dist_sq_calls`: mean per query op. `final_n`, `memory_bytes`: after the
+///   sequence.
+pub const DYNAMIC_HEADER: &str = "dataset,distribution,n0,ops,mix,radius,index,params,total_ms,amortized_us_per_op,insert_us,delete_us,query_us,rebuilds,dist_sq_calls,final_n,memory_bytes,matches_brute";
+
+/// One operation with every random choice already made, so both indices see
+/// the identical sequence.
+#[derive(Clone, Copy, Debug)]
+pub enum Op {
+    /// Insert a point; the index must hand out `expected_id`.
+    Insert {
+        p: Point3,
+        expected_id: u32,
+    },
+    Delete(u32),
+    Query(Point3),
+}
+
+/// Mix of operation kinds in percent: (insert, delete, query).
+pub type Mix = (u32, u32, u32);
+
+/// Generates `ops` operations on an index that starts with ids `0..n0`.
+///
+/// Both dynamic indices reuse freed ids LIFO (a stack), which is simulated
+/// here to know the id of each insert. A delete picks a uniformly random live
+/// id; with no live atoms it becomes an insert. Inserted and query points are
+/// drawn by `random_queries` (half uniform in the box, half near atoms), so
+/// clustered data stays clustered.
+pub fn gen_ops(points: &[Point3], ops: usize, mix: Mix, rng: &mut Rng) -> Vec<Op> {
+    let new_pts = random_queries(points, ops, rng);
+    let queries = random_queries(points, ops, rng);
+    let mut live: Vec<u32> = (0..points.len() as u32).collect();
+    let mut free: Vec<u32> = Vec::new();
+    let mut next_id = points.len() as u32;
+    let mut seq = Vec::with_capacity(ops);
+    for i in 0..ops {
+        let roll = (rng.next_u64() % 100) as u32;
+        if roll < mix.0 + mix.1 && (roll < mix.0 || live.is_empty()) {
+            let expected_id = free.pop().unwrap_or_else(|| {
+                next_id += 1;
+                next_id - 1
+            });
+            live.push(expected_id);
+            seq.push(Op::Insert {
+                p: new_pts[i],
+                expected_id,
+            });
+        } else if roll < mix.0 + mix.1 {
+            let id = live.swap_remove(rng.next_u64() as usize % live.len());
+            free.push(id);
+            seq.push(Op::Delete(id));
+        } else {
+            seq.push(Op::Query(queries[i]));
+        }
+    }
+    seq
+}
+
+/// What the dynamic suite needs beyond `DynamicIndex`.
+pub trait DynamicWorkload: DynamicIndex {
+    fn live_len(&self) -> usize;
+    fn rebuilds(&self) -> u64;
+    fn heap_bytes(&self) -> usize;
+}
+
+impl DynamicWorkload for HashGrid {
+    fn live_len(&self) -> usize {
+        self.len()
+    }
+    fn rebuilds(&self) -> u64 {
+        0
+    }
+    fn heap_bytes(&self) -> usize {
+        self.memory_bytes()
+    }
+}
+
+impl DynamicWorkload for DynamicKdTree {
+    fn live_len(&self) -> usize {
+        self.len()
+    }
+    fn rebuilds(&self) -> u64 {
+        self.rebuild_count()
+    }
+    fn heap_bytes(&self) -> usize {
+        self.memory_bytes()
+    }
+}
+
+fn apply<I: DynamicIndex>(idx: &mut I, op: Op, r: f32, out: &mut Vec<u32>, s: &mut QueryStats) {
+    match op {
+        Op::Insert { p, .. } => {
+            black_box(idx.insert(p));
+        }
+        Op::Delete(id) => {
+            black_box(idx.remove(id));
+        }
+        Op::Query(q) => idx.radius_query(q, r, out, s),
+    }
+}
+
+/// Runs `ops` on indices made by `make` and returns a `DYNAMIC_HEADER` row
+/// (without the leading dataset/mix columns, which the caller adds).
+///
+/// 1. `REPEATS` timed runs of the whole sequence on a fresh index each.
+/// 2. One verification pass timing each op alone: every insert must return
+///    the expected id, every delete must succeed, and every query must equal
+///    a brute-force scan over a shadow copy of the live points. Panics loudly
+///    on any mismatch.
+fn measure_dynamic<I, M>(
+    points: &[Point3],
+    ops: &[Op],
+    r: f32,
+    index: &str,
+    params: &str,
+    make: M,
+) -> String
+where
+    I: DynamicWorkload,
+    M: Fn(&[Point3]) -> I,
+{
+    let mut out = Vec::new();
+    let mut totals = Vec::with_capacity(REPEATS);
+    for _ in 0..REPEATS {
+        let mut idx = make(points);
+        let mut s = QueryStats::default();
+        let t = Instant::now();
+        for &op in ops {
+            apply(&mut idx, op, r, &mut out, &mut s);
+        }
+        totals.push(t.elapsed().as_secs_f64() * 1e3);
+        black_box(&out);
+    }
+    let total_ms = median(&mut totals);
+
+    let mut idx = make(points);
+    let rebuilds_before = idx.rebuilds();
+    let mut shadow: Vec<Option<Point3>> = points.iter().copied().map(Some).collect();
+    let mut time = [0f64; 3];
+    let mut count = [0u64; 3];
+    let mut stats = QueryStats::default();
+    let mut want = Vec::new();
+    let r_sq = r * r;
+    for (i, &op) in ops.iter().enumerate() {
+        let t = Instant::now();
+        let kind =
+            match op {
+                Op::Insert { p, expected_id } => {
+                    let id = idx.insert(p);
+                    let e = t.elapsed();
+                    assert_eq!(id, expected_id, "{index}: op #{i} insert returned wrong id");
+                    if shadow.len() <= id as usize {
+                        shadow.resize(id as usize + 1, None);
+                    }
+                    shadow[id as usize] = Some(p);
+                    time[0] += e.as_secs_f64();
+                    0
+                }
+                Op::Delete(id) => {
+                    let ok = idx.remove(id);
+                    let e = t.elapsed();
+                    assert!(ok, "{index}: op #{i} delete of live id {id} failed");
+                    shadow[id as usize] = None;
+                    time[1] += e.as_secs_f64();
+                    1
+                }
+                Op::Query(q) => {
+                    idx.radius_query(q, r, &mut out, &mut stats);
+                    time[2] += t.elapsed().as_secs_f64();
+                    want.clear();
+                    want.extend(shadow.iter().enumerate().filter_map(|(id, p)| {
+                        p.filter(|&p| dist_sq(p, q) <= r_sq).map(|_| id as u32)
+                    }));
+                    if out != want {
+                        panic!(
+                            "MISMATCH vs BruteForce: dynamic index={index} op #{i} q={q:?} r={r}: \
+                         got {} hits, want {}",
+                            out.len(),
+                            want.len()
+                        );
+                    }
+                    2
+                }
+            };
+        count[kind] += 1;
+    }
+    let mean_us = |k: usize| {
+        if count[k] == 0 {
+            String::new()
+        } else {
+            format!("{:.4}", time[k] * 1e6 / count[k] as f64)
+        }
+    };
+    format!(
+        "{index},{params},{total_ms:.4},{:.4},{},{},{},{},{:.2},{},{},true",
+        total_ms * 1e3 / ops.len().max(1) as f64,
+        mean_us(0),
+        mean_us(1),
+        mean_us(2),
+        idx.rebuilds() - rebuilds_before,
+        stats.dist_sq_calls as f64 / count[2].max(1) as f64,
+        idx.live_len(),
+        idx.heap_bytes()
+    )
+}
+
+/// Operation mixes (insert, delete, query) in percent: update-heavy and
+/// query-heavy.
+pub const MIXES: [Mix; 2] = [(50, 25, 25), (10, 10, 80)];
+
+/// Query radius of the dynamic suite (A); the HashGrid cell edge equals it.
+pub const DYNAMIC_RADIUS: f32 = 8.0;
+
+/// dynamic.csv: HashGrid (O(1) local updates) vs DynamicKdTree (pending
+/// buffer + tombstones + periodic O(n log n) rebuilds) on mixed sequences.
+pub fn suite_dynamic(cfg: Config) -> String {
+    let (sizes, ops): (&[usize], usize) = if cfg.quick {
+        (&[1_000], 1_000)
+    } else {
+        (&[10_000, 100_000], 10_000)
+    };
+    let r = DYNAMIC_RADIUS;
+    let kd_params = format!(
+        "{};rebuild_ratio={DEFAULT_REBUILD_RATIO}",
+        kd_params(KdTreeConfig::default())
+    );
+    let cell_params = format!("cell={r:.3}");
+    let mut rows = Vec::new();
+    for dist in ["uniform", "clustered"] {
+        for &n0 in sizes {
+            let ds = synthetic(dist, n0, 0);
+            for mix in MIXES {
+                eprintln!("[dynamic] {dist} n0={n0} ops={ops} mix={mix:?}");
+                let mut rng = Rng::new(SEED ^ name_hash(dist) ^ n0 as u64 ^ mix.0 as u64);
+                let seq = gen_ops(&ds.points, ops, mix, &mut rng);
+                let prefix = format!(
+                    "{},{dist},{n0},{ops},{}/{}/{},{r}",
+                    ds.name, mix.0, mix.1, mix.2
+                );
+                let hg = measure_dynamic(&ds.points, &seq, r, "HashGrid", &cell_params, |p| {
+                    HashGrid::from_points(p, r)
+                });
+                let dk = measure_dynamic(
+                    &ds.points,
+                    &seq,
+                    r,
+                    "DynamicKdTree",
+                    &kd_params,
+                    DynamicKdTree::from_points,
+                );
+                rows.push(format!("{prefix},{hg}"));
+                rows.push(format!("{prefix},{dk}"));
+            }
+        }
+    }
+    to_csv(DYNAMIC_HEADER, rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,6 +830,32 @@ mod tests {
         // All indices report the same mean hit count (column 12).
         let hits: Vec<&str> = rows.iter().map(|r| r.split(',').nth(11).unwrap()).collect();
         assert!(hits.windows(2).all(|w| w[0] == w[1]), "{hits:?}");
+    }
+
+    #[test]
+    fn gen_ops_respects_mix_and_live_ids() {
+        let ds = synthetic("uniform", 200, 0);
+        let ops = gen_ops(&ds.points, 2_000, (50, 25, 25), &mut Rng::new(3));
+        let ins = ops
+            .iter()
+            .filter(|o| matches!(o, Op::Insert { .. }))
+            .count();
+        let del = ops.iter().filter(|o| matches!(o, Op::Delete(_))).count();
+        assert!((900..1100).contains(&ins), "{ins}");
+        assert!((400..600).contains(&del), "{del}");
+    }
+
+    #[test]
+    fn dynamic_suite_quick_rows_match_header() {
+        let csv = suite_dynamic(Config { quick: true });
+        let mut lines = csv.lines();
+        assert_eq!(lines.next(), Some(DYNAMIC_HEADER));
+        let cols = DYNAMIC_HEADER.split(',').count();
+        let rows: Vec<&str> = lines.collect();
+        assert_eq!(rows.len(), 2 * MIXES.len() * 2);
+        for row in rows {
+            assert_eq!(row.split(',').count(), cols, "{row}");
+        }
     }
 
     #[test]
