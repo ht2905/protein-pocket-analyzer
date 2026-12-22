@@ -17,6 +17,7 @@ use crate::hashgrid::DynamicIndex;
 use crate::index::{QueryStats, SpatialIndex};
 use crate::kdtree::{KdTree, KdTreeConfig};
 use crate::point::Point3;
+use crate::trace::{Aabb, NoTrace, SearchTrace, TracedQuery, Tracer};
 
 /// Default fraction of tombstoned tree entries that triggers a rebuild.
 pub const DEFAULT_REBUILD_RATIO: f32 = 0.25;
@@ -258,6 +259,37 @@ impl SpatialIndex for DynamicKdTree {
     }
 
     fn radius_query(&self, q: Point3, r: f32, out: &mut Vec<u32>, stats: &mut QueryStats) {
+        self.query(q, r, out, stats, &mut NoTrace);
+    }
+}
+
+impl TracedQuery for DynamicKdTree {
+    /// Regions of the static tree (see `KdTree`), plus one scanned region for
+    /// the pending buffer: the bounding box of the pending atoms, at depth 0.
+    /// A leaf's `hits` may include tombstoned atoms, which are dropped later.
+    fn radius_query_traced(
+        &self,
+        q: Point3,
+        r: f32,
+        out: &mut Vec<u32>,
+        stats: &mut QueryStats,
+        trace: &mut SearchTrace,
+    ) {
+        trace.clear();
+        self.query(q, r, out, stats, trace);
+    }
+}
+
+impl DynamicKdTree {
+    /// The query body behind `radius_query`; `T` records the trace.
+    fn query<T: Tracer>(
+        &self,
+        q: Point3,
+        r: f32,
+        out: &mut Vec<u32>,
+        stats: &mut QueryStats,
+        tracer: &mut T,
+    ) {
         out.clear();
         if r.is_nan()
             || r < 0.0
@@ -271,7 +303,7 @@ impl SpatialIndex for DynamicKdTree {
 
         if !self.tree_ids.is_empty() {
             let mut local_hits = Vec::new();
-            self.tree.radius_query(q, r, &mut local_hits, stats);
+            self.tree.query(q, r, &mut local_hits, stats, tracer);
             for local_i in local_hits {
                 let li = local_i as usize;
                 if self.tree_alive[li] {
@@ -282,6 +314,7 @@ impl SpatialIndex for DynamicKdTree {
 
         if !self.pending.is_empty() {
             stats.visit();
+            let (calls_before, hits_before) = (stats.dist_sq_calls, out.len());
             let r_sq = r * r;
             for &id in &self.pending {
                 let p = self.points[id as usize].expect("pending holds only live atoms");
@@ -289,6 +322,14 @@ impl SpatialIndex for DynamicKdTree {
                     out.push(id);
                 }
             }
+            let pending_box =
+                || Aabb::of_points(self.pending.iter().filter_map(|&id| self.point(id)));
+            tracer.scanned(
+                T::cell(pending_box),
+                0,
+                stats.dist_sq_calls - calls_before,
+                (out.len() - hits_before) as u64,
+            );
         }
 
         out.sort_unstable();
