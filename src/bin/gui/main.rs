@@ -22,7 +22,7 @@ use engine::{
     CompareRow, Engine, HitDiff, IndexKind, Params, QUERY_REPEATS, RunResult, Verdict, diff_sorted,
     random_in_ball, verdict, work_ratio,
 };
-use view::{Camera, bounding_box, pick_nearest};
+use view::{Camera, DRAW_BUDGET, bounding_box, depth_t, in_slab, keep_in_sample, pick_nearest};
 
 const DATA_DIR: &str = "data/raw";
 const PICK_RADIUS_PX: f32 = 8.0;
@@ -87,6 +87,11 @@ struct App {
     rng: Rng,
 
     camera: Camera,
+    /// Draw only hits (plus diff atoms and the query marker).
+    hits_only: bool,
+    /// Draw only context atoms within a depth slice around the query.
+    slab: bool,
+    slab_thickness: f32,
     /// Bumped whenever the atom set changes, to invalidate the projection.
     model_version: u64,
     projection: Projection,
@@ -126,6 +131,9 @@ impl App {
             inserted: HashSet::new(),
             rng: Rng::new(0x0D15_EA5E),
             camera: Camera::default(),
+            hits_only: false,
+            slab: false,
+            slab_thickness: 6.0,
             model_version: 0,
             projection: Projection::default(),
         }
@@ -383,6 +391,17 @@ impl App {
         }
         ui.separator();
 
+        ui.horizontal(|ui| {
+            ui.label("view:");
+            ui.checkbox(&mut self.hits_only, "Hits only");
+            ui.checkbox(&mut self.slab, "Slab");
+            ui.add_enabled(
+                self.slab && !self.hits_only,
+                egui::Slider::new(&mut self.slab_thickness, 1.0..=30.0).text("Å thick"),
+            );
+        });
+        ui.separator();
+
         ui.strong("3. Result");
         if let Some(r) = &self.last {
             egui::Grid::new("result")
@@ -561,26 +580,52 @@ impl App {
             picked = pick_nearest(&self.projection.pick, pos, PICK_RADIUS_PX);
         }
 
-        // Atoms back to front, shaded by depth; hits drawn on top.
+        // Atoms back to front. Context (non-hit) atoms are dim and pass through
+        // the view filters; hits are bright and always drawn, on top. Depth
+        // shading: nearer atoms are brighter and larger.
         let hits: &[u32] = self.last.as_ref().map_or(&[], |r| &r.hits);
         let is_hit = |id: u32| hits.binary_search(&id).is_ok();
-        let depth_range = self.camera.radius.max(1e-3);
+        let radius = self.camera.radius;
+        let live = self.projection.atoms.len();
+        let sampling = live > DRAW_BUDGET;
+        let query_depth = self.query.map(|q| self.camera.project(q, rect).1);
+        let slab = if self.slab { query_depth } else { None };
+        let mut drawn_context = 0usize;
+        if !self.hits_only {
+            for &(id, p, d) in &self.projection.atoms {
+                if is_hit(id)
+                    || slab.is_some_and(|qd| !in_slab(d, qd, self.slab_thickness))
+                    || (sampling && !keep_in_sample(id, live, DRAW_BUDGET))
+                {
+                    continue;
+                }
+                let t = depth_t(d, radius);
+                let color = if self.inserted.contains(&id) {
+                    scale_rgb([80, 200, 255], 0.5 + 0.5 * t)
+                } else {
+                    Color32::from_gray((45.0 + 85.0 * t) as u8)
+                };
+                painter.circle_filled(p, 1.0 + 1.2 * t, color);
+                drawn_context += 1;
+            }
+        }
         for &(id, p, d) in &self.projection.atoms {
             if is_hit(id) {
-                continue;
+                let t = depth_t(d, radius);
+                painter.circle_filled(p, 2.5 + 2.0 * t, scale_rgb([255, 170, 40], 0.6 + 0.4 * t));
             }
-            let color = if self.inserted.contains(&id) {
-                Color32::from_rgb(80, 200, 255)
-            } else {
-                let t = (0.5 + 0.5 * d / depth_range).clamp(0.0, 1.0);
-                Color32::from_gray((60.0 + 110.0 * t) as u8)
-            };
-            painter.circle_filled(p, 1.5, color);
         }
-        for &(id, p, _) in &self.projection.atoms {
-            if is_hit(id) {
-                painter.circle_filled(p, 3.0, Color32::from_rgb(255, 170, 40));
-            }
+        if sampling && !self.hits_only {
+            painter.text(
+                rect.left_top() + egui::vec2(8.0, 8.0),
+                egui::Align2::LEFT_TOP,
+                format!(
+                    "{live} atoms: drawing a fixed subsample of ~{DRAW_BUDGET} context atoms \
+                     ({drawn_context} shown); hits are always drawn"
+                ),
+                egui::FontId::proportional(13.0),
+                Color32::GRAY,
+            );
         }
 
         // Diff atoms (missing or extra vs BruteForce) in red, on top of everything.
@@ -670,4 +715,10 @@ fn fmt_mem(r: &RunResult) -> String {
         ""
     };
     format!("{kib:.1} KiB{star}")
+}
+
+/// Color with each channel multiplied by `f` (0..1), for depth shading.
+fn scale_rgb(rgb: [u8; 3], f: f32) -> Color32 {
+    let c = |v: u8| (v as f32 * f.clamp(0.0, 1.0)) as u8;
+    Color32::from_rgb(c(rgb[0]), c(rgb[1]), c(rgb[2]))
 }

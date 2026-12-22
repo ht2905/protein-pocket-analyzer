@@ -114,9 +114,74 @@ pub fn pick_nearest(projected: &[(u32, Pos2)], click: Pos2, max_px: f32) -> Opti
     best.map(|(id, _)| id)
 }
 
+/// Depth mapped to 0..1 (1 = nearest), for shading. `depth` is in Å along the
+/// view axis relative to the camera center, so +/- `radius` spans the structure.
+pub fn depth_t(depth: f32, radius: f32) -> f32 {
+    (0.5 + 0.5 * depth / radius.max(1e-3)).clamp(0.0, 1.0)
+}
+
+/// Whether `depth` lies in the slab of total `thickness` centered on the query's
+/// depth (inclusive boundary).
+pub fn in_slab(depth: f32, query_depth: f32, thickness: f32) -> bool {
+    (depth - query_depth).abs() <= 0.5 * thickness
+}
+
+/// Above this many live atoms, context (non-hit) atoms are subsampled.
+pub const DRAW_BUDGET: usize = 50_000;
+
+/// Deterministic pseudo-random subsample: keeps about `budget / live` of the ids.
+/// The id is hashed (Fibonacci hashing, a multiplicative hash with 2^32 / phi),
+/// so the kept set is spread over the structure and is the same on every frame
+/// (no flicker). Keeps everything when `live <= budget`.
+pub fn keep_in_sample(id: u32, live: usize, budget: usize) -> bool {
+    if live <= budget {
+        return true;
+    }
+    let h = id.wrapping_mul(0x9E37_79B9) as u64;
+    // Keep if h / 2^32 < budget / live.
+    h * (live as u64) < (budget as u64) << 32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depth_t_clamps_and_is_monotone() {
+        assert_eq!(depth_t(0.0, 10.0), 0.5);
+        assert_eq!(depth_t(10.0, 10.0), 1.0);
+        assert_eq!(depth_t(-10.0, 10.0), 0.0);
+        assert_eq!(depth_t(99.0, 10.0), 1.0);
+        assert_eq!(depth_t(-99.0, 10.0), 0.0);
+        assert!(depth_t(2.0, 10.0) > depth_t(1.0, 10.0));
+    }
+
+    #[test]
+    fn slab_boundary_is_inclusive() {
+        assert!(in_slab(3.0, 0.0, 6.0));
+        assert!(in_slab(-3.0, 0.0, 6.0));
+        assert!(!in_slab(3.01, 0.0, 6.0));
+        assert!(in_slab(12.0, 10.0, 4.0));
+        assert!(!in_slab(7.9, 10.0, 4.0));
+    }
+
+    #[test]
+    fn sample_keeps_all_under_budget() {
+        assert!((0..1000).all(|id| keep_in_sample(id, 1000, 1000)));
+        assert!((0..10).all(|id| keep_in_sample(id, 10, 50_000)));
+    }
+
+    #[test]
+    fn sample_keeps_about_budget_over_live() {
+        let live = 100_000;
+        for budget in [10_000, 50_000, 90_000] {
+            let kept = (0..live as u32)
+                .filter(|&id| keep_in_sample(id, live, budget))
+                .count();
+            let err = (kept as f64 - budget as f64).abs() / budget as f64;
+            assert!(err < 0.1, "budget {budget}: kept {kept}");
+        }
+    }
 
     fn rect() -> Rect {
         Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 100.0))
