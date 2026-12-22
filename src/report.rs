@@ -27,13 +27,18 @@ pub const SEED: u64 = 0x5EED_2026_BE7C_0001;
 /// Timed repeats of every build and every query; the median is reported.
 pub const REPEATS: usize = 5;
 
+/// Target duration of one timed query sample, see `measure` step 3.
+pub const TARGET_SAMPLE_US: f64 = 20.0;
+/// Upper bound on back-to-back runs of one query per sample.
+pub const MAX_INNER: f64 = 1000.0;
+
 /// Header of scaling.csv, real.csv, grid_sweep.csv and kdtree_sweep.csv.
 ///
 /// - `dist_sq_calls`, `nodes_visited`, `hits`: mean per query (work counts are
 ///   deterministic, so one pass suffices).
-/// - `query_us_median`, `query_us_p95`: each query is timed alone; its latency
-///   is the median over `REPEATS`; median and 95th percentile are then taken
-///   over the query points.
+/// - `query_us_median`, `query_us_p95`: each query is timed on its own (warm
+///   cache); its latency is the median over `REPEATS`; median and 95th
+///   percentile are then taken over the query points.
 /// - `memory_bytes`: see `measure`.
 /// - `matches_brute`: always `true` in a written file, since a mismatch aborts
 ///   the run before the row is written.
@@ -114,10 +119,11 @@ pub struct Run<'a> {
 /// 1. Untimed pass: build, run every query, count work, and compare each
 ///    result with `oracle` (BruteForce). Panics loudly on any mismatch.
 /// 2. `REPEATS` timed builds; `build_ms` is the median.
-/// 3. `REPEATS` passes over the queries, each query timed alone (one
-///    `Instant` pair, whose overhead of a few tens of ns is part of every
-///    sample equally). Per-query median over passes, then median and p95
-///    over queries.
+/// 3. `REPEATS` passes over the queries, each query timed on its own: one
+///    sample = `inner` back-to-back runs of that query / `inner`, with `inner`
+///    sized so a sample lasts ~`TARGET_SAMPLE_US` (timer resolution). Repeating
+///    a query keeps its data in cache, so these are warm-cache latencies.
+///    Per-query median over passes, then median and p95 over queries.
 ///
 /// `info` returns `(memory_bytes, params)` of a built index. `memory_bytes` is
 /// the index's own `memory_bytes()` estimate: heap structures only (vector
@@ -177,16 +183,30 @@ where
     }
     let idx = idx.expect("REPEATS > 0");
 
-    // 3. Per-query latency.
+    // 3. Per-query latency. A single sub-microsecond query is below the timer
+    //    resolution (100 ns on Windows), so each sample times `inner`
+    //    back-to-back runs of the same query and divides; `inner` is chosen
+    //    from a calibration pass so one sample lasts about TARGET_SAMPLE_US.
     let (q_med, q_p95) = if run.time_queries && !ds.queries.is_empty() {
-        let mut samples = vec![Vec::with_capacity(REPEATS); ds.queries.len()];
         let mut scratch = QueryStats::default();
+        let t = Instant::now();
+        for &q in &ds.queries {
+            idx.radius_query(black_box(q), r, &mut out, &mut scratch);
+        }
+        let mean_us = t.elapsed().as_secs_f64() * 1e6 / nq;
+        let inner = (TARGET_SAMPLE_US / mean_us.max(1e-3))
+            .ceil()
+            .clamp(1.0, MAX_INNER) as usize;
+
+        let mut samples = vec![Vec::with_capacity(REPEATS); ds.queries.len()];
         for _ in 0..REPEATS {
             for (s, &q) in samples.iter_mut().zip(&ds.queries) {
                 let t = Instant::now();
-                idx.radius_query(black_box(q), r, &mut out, &mut scratch);
-                s.push(t.elapsed().as_secs_f64() * 1e6);
-                black_box(&out);
+                for _ in 0..inner {
+                    idx.radius_query(black_box(q), r, &mut out, &mut scratch);
+                    black_box(&out);
+                }
+                s.push(t.elapsed().as_secs_f64() * 1e6 / inner as f64);
             }
         }
         let mut per_query: Vec<f64> = samples.iter_mut().map(|s| median(s)).collect();
