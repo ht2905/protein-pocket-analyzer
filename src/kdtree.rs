@@ -11,6 +11,7 @@ use std::collections::BinaryHeap;
 
 use crate::index::{QueryStats, SpatialIndex};
 use crate::point::Point3;
+use crate::trace::{Aabb, NoTrace, SearchTrace, TracedQuery, Tracer};
 
 /// Default leaf bucket capacity `B` used by `SpatialIndex::build`.
 pub const DEFAULT_LEAF_CAPACITY: usize = 16;
@@ -286,22 +287,36 @@ impl KdTree {
         }
     }
 
-    fn radius_search(
+    /// Recursive radius search. `cell` is the node's region of space (the root
+    /// bounding box cut by the splits on the path), carried only for the trace:
+    /// with `NoTrace` it is `()` and costs nothing.
+    #[allow(clippy::too_many_arguments)]
+    fn radius_search<T: Tracer>(
         &self,
         node_idx: usize,
         q: Point3,
         r_sq: f32,
         out: &mut Vec<u32>,
         stats: &mut QueryStats,
+        tracer: &mut T,
+        cell: T::Cell,
+        depth: u32,
     ) {
         stats.visit();
         match self.nodes[node_idx] {
             KdNode::Leaf { start, end } => {
+                let (calls_before, hits_before) = (stats.dist_sq_calls, out.len());
                 for &id in &self.indices[start..end] {
                     if stats.within(self.points[id as usize], q, r_sq) {
                         out.push(id);
                     }
                 }
+                tracer.scanned(
+                    cell,
+                    depth,
+                    stats.dist_sq_calls - calls_before,
+                    (out.len() - hits_before) as u64,
+                );
             }
             KdNode::Internal {
                 axis,
@@ -310,17 +325,41 @@ impl KdTree {
                 right,
             } => {
                 let diff = coord(q, axis) - split_val;
-                let (near, far) = if diff < 0.0 {
-                    (left, right)
+                // Left subtree holds coords <= split_val, right >= split_val.
+                let (left_cell, right_cell) = T::split(cell, axis as usize, split_val);
+                let ((near, near_cell), (far, far_cell)) = if diff < 0.0 {
+                    ((left, left_cell), (right, right_cell))
                 } else {
-                    (right, left)
+                    ((right, right_cell), (left, left_cell))
                 };
-                self.radius_search(near, q, r_sq, out, stats);
+                self.radius_search(near, q, r_sq, out, stats, tracer, near_cell, depth + 1);
                 if diff * diff <= r_sq {
-                    self.radius_search(far, q, r_sq, out, stats);
+                    self.radius_search(far, q, r_sq, out, stats, tracer, far_cell, depth + 1);
+                } else {
+                    tracer.pruned(far_cell, depth + 1);
                 }
             }
         }
+    }
+
+    /// The query body behind `radius_query` and its traced variant. Results
+    /// are local atom indices of this tree, sorted.
+    pub(crate) fn query<T: Tracer>(
+        &self,
+        q: Point3,
+        r: f32,
+        out: &mut Vec<u32>,
+        stats: &mut QueryStats,
+        tracer: &mut T,
+    ) {
+        out.clear();
+        if r.is_nan() || r < 0.0 || self.nodes.is_empty() || has_nan(q) {
+            return;
+        }
+        let r_sq = r * r;
+        let root = T::cell(|| Aabb::of_points(self.points.iter().copied()));
+        self.radius_search(0, q, r_sq, out, stats, tracer, root, 0);
+        out.sort_unstable();
     }
 }
 
@@ -330,13 +369,24 @@ impl SpatialIndex for KdTree {
     }
 
     fn radius_query(&self, q: Point3, r: f32, out: &mut Vec<u32>, stats: &mut QueryStats) {
-        out.clear();
-        if r.is_nan() || r < 0.0 || self.nodes.is_empty() || has_nan(q) {
-            return;
-        }
-        let r_sq = r * r;
-        self.radius_search(0, q, r_sq, out, stats);
-        out.sort_unstable();
+        self.query(q, r, out, stats, &mut NoTrace);
+    }
+}
+
+impl TracedQuery for KdTree {
+    /// Scanned regions are the visited leaves' cells; pruned regions are the
+    /// skipped far subtrees' cells (stored down to `trace.prune_depth`).
+    /// Computing the root box costs O(n) extra, on the traced path only.
+    fn radius_query_traced(
+        &self,
+        q: Point3,
+        r: f32,
+        out: &mut Vec<u32>,
+        stats: &mut QueryStats,
+        trace: &mut SearchTrace,
+    ) {
+        trace.clear();
+        self.query(q, r, out, stats, trace);
     }
 }
 

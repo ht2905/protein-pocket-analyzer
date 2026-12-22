@@ -11,6 +11,7 @@ pub mod index;
 pub mod kdtree;
 pub mod pdb;
 pub mod point;
+pub mod trace;
 
 pub use brute::BruteForce;
 pub use contact_graph::{ContactGraphSummary, Dsu, build_contact_graph};
@@ -24,3 +25,4 @@ pub use pdb::{
     parse_mmcif_with, parse_pdb,
 };
 pub use point::Point3;
+pub use trace::{Aabb, Region, RegionKind, SearchTrace, TracedQuery};

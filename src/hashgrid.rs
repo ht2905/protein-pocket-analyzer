@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use crate::grid::DEFAULT_CELL_SIZE;
 use crate::index::{QueryStats, SpatialIndex};
 use crate::point::Point3;
+use crate::trace::{Aabb, NoTrace, SearchTrace, TracedQuery, Tracer};
 
 /// A spatial index that supports updates after construction.
 pub trait DynamicIndex: SpatialIndex {
@@ -152,15 +153,39 @@ impl HashGrid {
         g * g
     }
 
-    /// Scans the atoms of one cell.
-    fn scan(&self, ids: &[u32], q: Point3, r_sq: f32, out: &mut Vec<u32>, stats: &mut QueryStats) {
+    /// Exact box of cell `c`, for the search trace.
+    fn cell_box(&self, c: Cell) -> Aabb {
+        let cs = self.cell_size;
+        let lo = Point3::new(c.0 as f32 * cs, c.1 as f32 * cs, c.2 as f32 * cs);
+        Aabb::new(lo, Point3::new(lo.x + cs, lo.y + cs, lo.z + cs))
+    }
+
+    /// Scans the atoms of one cell and reports it to `tracer`.
+    #[allow(clippy::too_many_arguments)]
+    fn scan<T: Tracer>(
+        &self,
+        cell: Cell,
+        ids: &[u32],
+        q: Point3,
+        r_sq: f32,
+        out: &mut Vec<u32>,
+        stats: &mut QueryStats,
+        tracer: &mut T,
+    ) {
         stats.visit();
+        let (calls_before, hits_before) = (stats.dist_sq_calls, out.len());
         for &id in ids {
             let p = self.points[id as usize].expect("cell lists only live atoms");
             if stats.within(p, q, r_sq) {
                 out.push(id);
             }
         }
+        tracer.scanned(
+            T::cell(|| self.cell_box(cell)),
+            0,
+            stats.dist_sq_calls - calls_before,
+            (out.len() - hits_before) as u64,
+        );
     }
 }
 
@@ -228,6 +253,34 @@ impl SpatialIndex for HashGrid {
     /// Both apply the same squared cell-box test, so they visit the same cells.
     /// `nodes_or_cells_visited` counts occupied cells scanned after pruning.
     fn radius_query(&self, q: Point3, r: f32, out: &mut Vec<u32>, stats: &mut QueryStats) {
+        self.query(q, r, out, stats, &mut NoTrace);
+    }
+}
+
+impl TracedQuery for HashGrid {
+    fn radius_query_traced(
+        &self,
+        q: Point3,
+        r: f32,
+        out: &mut Vec<u32>,
+        stats: &mut QueryStats,
+        trace: &mut SearchTrace,
+    ) {
+        trace.clear();
+        self.query(q, r, out, stats, trace);
+    }
+}
+
+impl HashGrid {
+    /// The query body behind `radius_query`; `T` records the scanned cells.
+    fn query<T: Tracer>(
+        &self,
+        q: Point3,
+        r: f32,
+        out: &mut Vec<u32>,
+        stats: &mut QueryStats,
+        tracer: &mut T,
+    ) {
         out.clear();
         // Negative or NaN radius: nothing can match, so do no work.
         if r.is_nan() || r < 0.0 || self.cells.is_empty() {
@@ -261,7 +314,7 @@ impl SpatialIndex for HashGrid {
                             continue;
                         }
                         if let Some(ids) = self.cells.get(&(ix, iy, iz)) {
-                            self.scan(ids, q, r_sq, out, stats);
+                            self.scan((ix, iy, iz), ids, q, r_sq, out, stats, tracer);
                         }
                     }
                 }
@@ -270,7 +323,7 @@ impl SpatialIndex for HashGrid {
             for (&(ix, iy, iz), ids) in &self.cells {
                 let d = self.gap_sq(ix, qc[0]) + self.gap_sq(iy, qc[1]) + self.gap_sq(iz, qc[2]);
                 if d <= r_sq {
-                    self.scan(ids, q, r_sq, out, stats);
+                    self.scan((ix, iy, iz), ids, q, r_sq, out, stats, tracer);
                 }
             }
         }

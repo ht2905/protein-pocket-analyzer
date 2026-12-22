@@ -2,6 +2,7 @@
 
 use crate::index::{QueryStats, SpatialIndex};
 use crate::point::Point3;
+use crate::trace::{Aabb, Region, RegionKind, SearchTrace, TracedQuery};
 
 /// Complexity: build O(N) (copies the points), query Theta(N) in best, average
 /// and worst case (exactly N distance computations, independent of r and
@@ -53,6 +54,33 @@ impl SpatialIndex for BruteForce {
             if stats.within(p, q, r_sq) {
                 out.push(i as u32);
             }
+        }
+    }
+}
+
+impl TracedQuery for BruteForce {
+    /// One scanned region, the bounding box of all points: nothing is pruned.
+    /// Delegates to `radius_query`, so the work is identical by construction.
+    fn radius_query_traced(
+        &self,
+        q: Point3,
+        r: f32,
+        out: &mut Vec<u32>,
+        stats: &mut QueryStats,
+        trace: &mut SearchTrace,
+    ) {
+        trace.clear();
+        let calls_before = stats.dist_sq_calls;
+        self.radius_query(q, r, out, stats);
+        let tested = stats.dist_sq_calls - calls_before;
+        if tested > 0 {
+            trace.regions.push(Region {
+                aabb: Aabb::of_points(self.points.iter().copied()),
+                kind: RegionKind::Scanned,
+                depth: 0,
+                tested,
+                hits: out.len() as u64,
+            });
         }
     }
 }

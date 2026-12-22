@@ -6,6 +6,7 @@
 
 use crate::index::{QueryStats, SpatialIndex};
 use crate::point::Point3;
+use crate::trace::{Aabb, NoTrace, SearchTrace, TracedQuery, Tracer};
 
 /// Cell edge used by `SpatialIndex::build`, which takes no parameters. Chosen
 /// near typical query radii (4-10 A) so a query touches only a few cells.
@@ -176,10 +177,31 @@ impl UniformGrid {
         out: &mut Vec<u32>,
         stats: &mut QueryStats,
     ) {
-        self.query(q, r, out, stats, false);
+        self.query(q, r, out, stats, false, &mut NoTrace);
     }
 
-    fn query(&self, q: Point3, r: f32, out: &mut Vec<u32>, stats: &mut QueryStats, prune: bool) {
+    /// Exact box of cell (ix, iy, iz), for the search trace.
+    fn cell_box(&self, ix: usize, iy: usize, iz: usize) -> Aabb {
+        let lo = [ix, iy, iz].map(|i| i as f32 * self.cell_size);
+        let lo = Point3::new(
+            self.origin[0] + lo[0],
+            self.origin[1] + lo[1],
+            self.origin[2] + lo[2],
+        );
+        let cs = self.cell_size;
+        Aabb::new(lo, Point3::new(lo.x + cs, lo.y + cs, lo.z + cs))
+    }
+
+    /// The query body. `T` records the scanned cells (`NoTrace` on the normal path).
+    fn query<T: Tracer>(
+        &self,
+        q: Point3,
+        r: f32,
+        out: &mut Vec<u32>,
+        stats: &mut QueryStats,
+        prune: bool,
+        tracer: &mut T,
+    ) {
         out.clear();
         // Negative or NaN radius: nothing can match, so do no work.
         if r.is_nan() || r < 0.0 || self.atom_ids.is_empty() {
@@ -227,6 +249,7 @@ impl UniformGrid {
                         continue;
                     }
                     stats.visit();
+                    let (calls_before, hits_before) = (stats.dist_sq_calls, out.len());
                     let c = (iz * ny + iy) * nx + ix;
                     let ids = &self.atom_ids
                         [self.cell_start[c] as usize..self.cell_start[c + 1] as usize];
@@ -235,6 +258,12 @@ impl UniformGrid {
                             out.push(id);
                         }
                     }
+                    tracer.scanned(
+                        T::cell(|| self.cell_box(ix, iy, iz)),
+                        0,
+                        stats.dist_sq_calls - calls_before,
+                        (out.len() - hits_before) as u64,
+                    );
                 }
             }
         }
@@ -250,6 +279,20 @@ impl SpatialIndex for UniformGrid {
     }
 
     fn radius_query(&self, q: Point3, r: f32, out: &mut Vec<u32>, stats: &mut QueryStats) {
-        self.query(q, r, out, stats, true);
+        self.query(q, r, out, stats, true, &mut NoTrace);
+    }
+}
+
+impl TracedQuery for UniformGrid {
+    fn radius_query_traced(
+        &self,
+        q: Point3,
+        r: f32,
+        out: &mut Vec<u32>,
+        stats: &mut QueryStats,
+        trace: &mut SearchTrace,
+    ) {
+        trace.clear();
+        self.query(q, r, out, stats, true, trace);
     }
 }
