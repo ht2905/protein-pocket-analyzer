@@ -346,7 +346,14 @@ impl App {
             };
             let ran_kind = res.kind;
             self.last = Some(res);
-            self.last_key = Some((self.query_mode, ran_kind, q, self.radius, self.knn_k, params));
+            self.last_key = Some((
+                self.query_mode,
+                ran_kind,
+                q,
+                self.radius,
+                self.knn_k,
+                params,
+            ));
         }
         self.update_diff();
         self.update_trace();
@@ -536,7 +543,11 @@ impl App {
                 .selected_text(format!("N = {}k", self.synthetic_n / 1_000))
                 .show_ui(ui, |ui| {
                     for n in SYNTHETIC_SIZES {
-                        ui.selectable_value(&mut self.synthetic_n, n, format!("N = {}k", n / 1_000));
+                        ui.selectable_value(
+                            &mut self.synthetic_n,
+                            n,
+                            format!("N = {}k", n / 1_000),
+                        );
                     }
                 });
             if ui.button("Generate").clicked() {
@@ -781,15 +792,13 @@ impl App {
             ui.label("Press \"Compare all indexes\".");
             return;
         }
-        let stale = self
-            .compare_key
-            .filter(|&(m, q, r, k, p)| {
-                m != self.query_mode
-                    || Some(q) != self.query
-                    || (m == QueryMode::Radius && r != self.radius)
-                    || (m == QueryMode::Knn && k != self.knn_k)
-                    || p != self.params()
-            });
+        let stale = self.compare_key.filter(|&(m, q, r, k, p)| {
+            m != self.query_mode
+                || Some(q) != self.query
+                || (m == QueryMode::Radius && r != self.radius)
+                || (m == QueryMode::Knn && k != self.knn_k)
+                || p != self.params()
+        });
         // A stale verdict is greyed out so it is not read as the current one.
         let (agree, mismatch) = if stale.is_some() {
             (Color32::GRAY, Color32::GRAY)
@@ -1128,7 +1137,10 @@ impl App {
                 painter.circle_filled(
                     p,
                     2.5 + 2.0 * t,
-                    scale_rgb(palette.hit_rgb, palette.hit_base + (1.0 - palette.hit_base) * t),
+                    scale_rgb(
+                        palette.hit_rgb,
+                        palette.hit_base + (1.0 - palette.hit_base) * t,
+                    ),
                 );
             }
         }
@@ -1315,10 +1327,11 @@ fn draw_trace(
         match g.kind {
             RegionKind::Scanned if opts.show_scanned && g.hits > 0 => hit.push(g),
             RegionKind::Scanned if opts.show_scanned => empty.push(g),
-            RegionKind::Pruned if opts.show_pruned => {
-                if drawn_depths.as_ref().is_some_and(|d| d.contains(&g.depth)) {
-                    pruned.push(g);
-                }
+            RegionKind::Pruned
+                if opts.show_pruned
+                    && drawn_depths.as_ref().is_some_and(|d| d.contains(&g.depth)) =>
+            {
+                pruned.push(g);
             }
             _ => {}
         }
@@ -1380,10 +1393,7 @@ fn draw_trace_legend(
                 format!("{unit} scanned, with a hit"),
                 Some(palette.trace_hit),
             ));
-            rows.push((
-                format!("{unit} scanned, no hit"),
-                Some(palette.trace_empty),
-            ));
+            rows.push((format!("{unit} scanned, no hit"), Some(palette.trace_empty)));
         } else {
             rows.push((format!("{unit} scanned (hidden)"), None));
         }
@@ -1416,7 +1426,10 @@ fn draw_trace_legend(
     let font_px = OVERLAY_FONT_PX * font_scale;
     let row_h = (font_px + 4.0).ceil();
     let width = (300.0 * font_scale).ceil();
-    let (x, y0) = (rect.right() - width, rect.top() + (30.0 * font_scale).ceil());
+    let (x, y0) = (
+        rect.right() - width,
+        rect.top() + (30.0 * font_scale).ceil(),
+    );
     let bg_rect = Rect::from_min_size(
         Pos2::new(x - 8.0, y0 - 6.0),
         egui::vec2(width, rows.len() as f32 * row_h + 10.0),
