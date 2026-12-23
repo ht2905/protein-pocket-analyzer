@@ -43,6 +43,8 @@ pub struct DynamicKdTree {
     deleted_in_tree: usize,
     config: KdTreeConfig,
     rebuild_ratio: f32,
+    /// Instrumentation only: number of `rebuild()` calls (explicit or triggered).
+    rebuilds: u64,
 }
 
 impl Default for DynamicKdTree {
@@ -75,6 +77,7 @@ impl DynamicKdTree {
             deleted_in_tree: 0,
             config,
             rebuild_ratio,
+            rebuilds: 0,
         }
     }
 
@@ -114,6 +117,7 @@ impl DynamicKdTree {
             deleted_in_tree: 0,
             config,
             rebuild_ratio,
+            rebuilds: 0,
         }
     }
 
@@ -141,6 +145,12 @@ impl DynamicKdTree {
         self.deleted_in_tree
     }
 
+    /// Number of full rebuilds so far (the O(n log n) steps that amortized
+    /// insert/remove cost is paid with). Building via `from_points` is not counted.
+    pub fn rebuild_count(&self) -> u64 {
+        self.rebuilds
+    }
+
     /// Estimated heap bytes of the wrapper arrays and static tree arena.
     pub fn memory_bytes(&self) -> usize {
         self.points.len() * size_of::<Option<Point3>>()
@@ -154,6 +164,7 @@ impl DynamicKdTree {
 
     /// Compacts all live atoms into a fresh balanced static `KdTree`.
     pub fn rebuild(&mut self) {
+        self.rebuilds += 1;
         let live = self.len();
         let mut live_pts = Vec::with_capacity(live);
         let mut new_tree_ids = Vec::with_capacity(live);

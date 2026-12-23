@@ -240,3 +240,19 @@ fn failed_insert_leaves_tree_unchanged() {
     assert!(r.is_err());
     assert_eq!((t.len(), t.pending_len(), t.deleted_in_tree()), (0, 0, 0));
 }
+
+#[test]
+fn rebuild_counter_counts_explicit_and_triggered_rebuilds() {
+    let mut rng = Rng::new(9);
+    let pts: Vec<Point3> = (0..200).map(|_| rng.point(0.0, 20.0)).collect();
+    let mut t = DynamicKdTree::from_points(&pts);
+    assert_eq!(t.rebuild_count(), 0, "from_points is not a rebuild");
+    t.rebuild();
+    assert_eq!(t.rebuild_count(), 1);
+    // 64 pending inserts reach the pending threshold (max(sqrt(n), 64)).
+    for _ in 0..64 {
+        t.insert(rng.point(0.0, 20.0));
+    }
+    assert_eq!(t.rebuild_count(), 2);
+    assert_eq!(t.pending_len(), 0);
+}

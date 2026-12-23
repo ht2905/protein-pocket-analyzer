@@ -11,6 +11,7 @@ pub mod index;
 pub mod kdtree;
 pub mod pdb;
 pub mod point;
+pub mod report;
 pub mod trace;
 
 pub use brute::BruteForce;
