@@ -14,12 +14,112 @@
 
 use std::time::{Duration, Instant};
 
-use protein_pocket_analyzer::datagen::Rng;
+use protein_pocket_analyzer::datagen::{Rng, clustered_points, needle_points, uniform_points};
+use protein_pocket_analyzer::pdb::Atom;
 use protein_pocket_analyzer::point::dist_sq;
 use protein_pocket_analyzer::{
     BruteForce, DEFAULT_REBUILD_RATIO, DynamicIndex, DynamicKdTree, HashGrid, KdTree, KdTreeConfig,
     Point3, QueryStats, SearchTrace, SpatialIndex, TracedQuery, UniformGrid,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryMode {
+    Radius,
+    Knn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyntheticKind {
+    Uniform,
+    Clustered,
+    Needle,
+}
+
+impl SyntheticKind {
+    pub const ALL: [SyntheticKind; 3] = [
+        SyntheticKind::Uniform,
+        SyntheticKind::Clustered,
+        SyntheticKind::Needle,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SyntheticKind::Uniform => "uniform",
+            SyntheticKind::Clustered => "clustered",
+            SyntheticKind::Needle => "needle",
+        }
+    }
+}
+
+/// Generates a deterministic synthetic point cloud using `src/datagen.rs`.
+pub fn synthetic_points(kind: SyntheticKind, n: usize) -> Vec<Point3> {
+    let mut rng = Rng::new(0x5EED_C10D ^ n as u64);
+    match kind {
+        SyntheticKind::Uniform => uniform_points(n, &mut rng),
+        SyntheticKind::Clustered => clustered_points(n, 8, &mut rng),
+        SyntheticKind::Needle => needle_points(n, &mut rng),
+    }
+}
+
+/// Non-standard residue (ligand/cofactor) instance centroid computed from atoms.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LigandPocket {
+    pub res_name: String,
+    pub chain: char,
+    pub res_seq: i32,
+    pub count: usize,
+    pub centroid: Point3,
+}
+
+/// Collects per-instance ligand/cofactor centroids keyed by `(res_name, chain, res_seq)`,
+/// excluding standard amino acids, standard nucleic acids, water, and tiny ions (`< 4` atoms),
+/// sorted descending by atom count.
+pub fn ligand_pockets(atoms: &[Atom]) -> Vec<LigandPocket> {
+    use std::collections::BTreeMap;
+    const STANDARD: &[&str] = &[
+        "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE", "LEU", "LYS", "MET",
+        "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL", "HOH", "WAT", "MSE", "A", "C", "G", "U",
+        "I", "DA", "DC", "DG", "DT", "DI",
+    ];
+    const MIN_LIGAND_ATOMS: usize = 4;
+    let mut acc: BTreeMap<(String, char, i32), ([f64; 3], usize)> = BTreeMap::new();
+    for a in atoms {
+        let name = a.res_name.trim().to_ascii_uppercase();
+        if name.is_empty() || STANDARD.contains(&name.as_str()) {
+            continue;
+        }
+        let e = acc
+            .entry((name, a.chain, a.res_seq))
+            .or_insert(([0.0; 3], 0));
+        e.0[0] += a.pos.x as f64;
+        e.0[1] += a.pos.y as f64;
+        e.0[2] += a.pos.z as f64;
+        e.1 += 1;
+    }
+    let mut pockets: Vec<LigandPocket> = acc
+        .into_iter()
+        .filter(|(_, (_, count))| *count >= MIN_LIGAND_ATOMS)
+        .map(|((res_name, chain, res_seq), (sum, count))| LigandPocket {
+            res_name,
+            chain,
+            res_seq,
+            count,
+            centroid: Point3::new(
+                (sum[0] / count as f64) as f32,
+                (sum[1] / count as f64) as f32,
+                (sum[2] / count as f64) as f32,
+            ),
+        })
+        .collect();
+    pockets.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then(a.res_name.cmp(&b.res_name))
+            .then(a.chain.cmp(&b.chain))
+            .then(a.res_seq.cmp(&b.res_seq))
+    });
+    pockets
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndexKind {
@@ -38,6 +138,11 @@ impl IndexKind {
         IndexKind::KdTree,
         IndexKind::DynamicKdTree,
     ];
+    pub const KNN_ALL: [IndexKind; 2] = [IndexKind::BruteForce, IndexKind::KdTree];
+
+    pub fn supports_knn(self) -> bool {
+        matches!(self, IndexKind::BruteForce | IndexKind::KdTree)
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -199,6 +304,10 @@ impl Engine {
         (self.dkd.pending_len(), self.dkd.deleted_in_tree())
     }
 
+    pub fn dkd_rebuild_count(&self) -> u64 {
+        self.dkd.rebuild_count()
+    }
+
     pub fn hash_cells(&self) -> usize {
         self.hash.num_cells()
     }
@@ -357,6 +466,86 @@ impl Engine {
         }
     }
 
+    /// Runs an exact k-NN query on `BruteForce` or `KdTree`.
+    /// Returned `hits` are sorted ascending by slot id (for fast lookup/diff).
+    pub fn run_knn(&self, kind: IndexKind, q: Point3, k: usize) -> RunResult {
+        let (ids, pts): (Vec<u32>, Vec<Point3>) = self.live().unzip();
+        let mut stats = QueryStats::default();
+        let mut hits = Vec::new();
+        let (build_time, query_time, memory_bytes) = match kind {
+            IndexKind::BruteForce => {
+                let t = Instant::now();
+                let index = BruteForce::build(&pts);
+                let build_time = t.elapsed();
+                let qt = timed_knn(
+                    |p, kk, out, st| index.knn_query(p, kk, out, st),
+                    q,
+                    k,
+                    &mut hits,
+                    &mut stats,
+                );
+                (build_time, qt, 0)
+            }
+            IndexKind::KdTree => {
+                let cfg = self.params.kd;
+                let t = Instant::now();
+                let index = KdTree::with_config(&pts, cfg);
+                let build_time = t.elapsed();
+                let qt = timed_knn(
+                    |p, kk, out, st| index.knn_query(p, kk, out, st),
+                    q,
+                    k,
+                    &mut hits,
+                    &mut stats,
+                );
+                (build_time, qt, index.memory_bytes())
+            }
+            _ => panic!("knn_query is only supported on BruteForce and KdTree"),
+        };
+        for h in hits.iter_mut() {
+            *h = ids[*h as usize];
+        }
+        hits.sort_unstable();
+        RunResult {
+            kind,
+            hits,
+            stats,
+            build_time,
+            query_time,
+            memory_bytes,
+        }
+    }
+
+    /// Same k-NN query on `BruteForce` and `KdTree`; checked for exact parity.
+    pub fn compare_knn(&self, q: Point3, k: usize) -> Vec<CompareRow> {
+        let brute = self.run_knn(IndexKind::BruteForce, q, k);
+        IndexKind::KNN_ALL
+            .iter()
+            .map(|&kind| {
+                let result = if kind == IndexKind::BruteForce {
+                    brute.clone()
+                } else {
+                    self.run_knn(kind, q, k)
+                };
+                let matches_brute = result.hits == brute.hits;
+                CompareRow {
+                    result,
+                    matches_brute,
+                }
+            })
+            .collect()
+    }
+
+    /// Distance from `q` to the farthest atom in `ids` (display helper for the
+    /// k-NN bounding sphere; not counted in `QueryStats`).
+    pub fn max_distance(&self, q: Point3, ids: &[u32]) -> f32 {
+        ids.iter()
+            .filter_map(|&id| self.point(id))
+            .map(|p| dist_sq(q, p))
+            .fold(0.0f32, f32::max)
+            .sqrt()
+    }
+
     /// Same query on every index; each row is checked against BruteForce.
     pub fn compare_all(&self, q: Point3, r: f32) -> Vec<CompareRow> {
         let brute = self.run(IndexKind::BruteForce, q, r);
@@ -390,6 +579,28 @@ impl Engine {
 
 /// Timed repeats behind `RunResult::query_time`.
 pub const QUERY_REPEATS: usize = 20;
+
+/// One counted k-NN query into `hits`/`stats`, then `QUERY_REPEATS` timed
+/// runs whose work goes to a scratch counter. Returns the median time.
+fn timed_knn(
+    query_fn: impl Fn(Point3, usize, &mut Vec<u32>, &mut QueryStats),
+    q: Point3,
+    k: usize,
+    hits: &mut Vec<u32>,
+    stats: &mut QueryStats,
+) -> Duration {
+    query_fn(q, k, hits, stats);
+    let mut scratch_out = Vec::with_capacity(hits.len());
+    let mut scratch = QueryStats::default();
+    let mut times: Vec<Duration> = (0..QUERY_REPEATS)
+        .map(|_| {
+            let t = Instant::now();
+            query_fn(q, k, &mut scratch_out, &mut scratch);
+            t.elapsed()
+        })
+        .collect();
+    median(&mut times)
+}
 
 /// One counted query into `hits`/`stats`, then `QUERY_REPEATS` timed queries
 /// whose work goes to a scratch counter. Returns the median time.
@@ -760,5 +971,63 @@ mod tests {
         let (e, _) = engine(400, 27);
         let r = e.run(IndexKind::BruteForce, Point3::default(), 4.0);
         assert_eq!(r.stats.dist_sq_calls, 400);
+    }
+
+    #[test]
+    fn synthetic_clouds_have_requested_size_and_finite_coords() {
+        for kind in SyntheticKind::ALL {
+            let pts = synthetic_points(kind, 128);
+            assert_eq!(pts.len(), 128);
+            assert!(
+                pts.iter()
+                    .all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+            );
+        }
+    }
+
+    #[test]
+    fn ligand_pockets_filters_standard_residues_and_splits_instances() {
+        let atom = |res: &str, chain: char, res_seq: i32, x: f32, y: f32, z: f32| Atom {
+            name: "C".into(),
+            res_name: res.into(),
+            chain,
+            res_seq,
+            element: "C".into(),
+            pos: Point3::new(x, y, z),
+        };
+        let atoms = vec![
+            atom("ALA", 'A', 1, 1.0, 2.0, 3.0),
+            atom("HOH", 'A', 2, 4.0, 5.0, 6.0),
+            atom("MG", 'A', 3, 9.0, 9.0, 9.0),
+            atom("DA", 'A', 4, 7.0, 7.0, 7.0),
+            atom("DA", 'A', 4, 7.1, 7.0, 7.0),
+            atom("DA", 'A', 4, 7.2, 7.0, 7.0),
+            atom("DA", 'A', 4, 7.3, 7.0, 7.0),
+            atom("HEM", 'A', 142, 0.0, 0.0, 0.0),
+            atom("HEM", 'A', 142, 2.0, 0.0, 0.0),
+            atom("HEM", 'A', 142, 0.0, 2.0, 0.0),
+            atom("HEM", 'A', 142, 2.0, 2.0, 0.0),
+            atom("HEM", 'B', 147, 10.0, 0.0, 0.0),
+            atom("HEM", 'B', 147, 12.0, 0.0, 0.0),
+            atom("HEM", 'B', 147, 10.0, 2.0, 0.0),
+            atom("HEM", 'B', 147, 12.0, 2.0, 0.0),
+        ];
+        let pockets = ligand_pockets(&atoms);
+        assert_eq!(pockets.len(), 2);
+        assert_eq!((pockets[0].res_name.as_str(), pockets[0].chain, pockets[0].res_seq), ("HEM", 'A', 142));
+        assert_eq!(pockets[0].centroid, Point3::new(1.0, 1.0, 0.0));
+        assert_eq!((pockets[1].res_name.as_str(), pockets[1].chain, pockets[1].res_seq), ("HEM", 'B', 147));
+        assert_eq!(pockets[1].centroid, Point3::new(11.0, 1.0, 0.0));
+    }
+
+    #[test]
+    fn knn_compare_agrees_between_brute_and_kdtree() {
+        let pts = synthetic_points(SyntheticKind::Clustered, 200);
+        let e = Engine::new(&pts, Params::default());
+        let rows = e.compare_knn(pts[0], 15);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].result.hits.len(), 15);
+        assert!(rows.iter().all(|r| r.matches_brute));
+        assert!(e.max_distance(pts[0], &rows[0].result.hits) > 0.0);
     }
 }
