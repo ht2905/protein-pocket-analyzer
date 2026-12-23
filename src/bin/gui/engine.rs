@@ -1014,9 +1014,23 @@ mod tests {
         ];
         let pockets = ligand_pockets(&atoms);
         assert_eq!(pockets.len(), 2);
-        assert_eq!((pockets[0].res_name.as_str(), pockets[0].chain, pockets[0].res_seq), ("HEM", 'A', 142));
+        assert_eq!(
+            (
+                pockets[0].res_name.as_str(),
+                pockets[0].chain,
+                pockets[0].res_seq
+            ),
+            ("HEM", 'A', 142)
+        );
         assert_eq!(pockets[0].centroid, Point3::new(1.0, 1.0, 0.0));
-        assert_eq!((pockets[1].res_name.as_str(), pockets[1].chain, pockets[1].res_seq), ("HEM", 'B', 147));
+        assert_eq!(
+            (
+                pockets[1].res_name.as_str(),
+                pockets[1].chain,
+                pockets[1].res_seq
+            ),
+            ("HEM", 'B', 147)
+        );
         assert_eq!(pockets[1].centroid, Point3::new(11.0, 1.0, 0.0));
     }
 
