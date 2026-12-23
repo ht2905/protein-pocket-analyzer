@@ -1,4 +1,4 @@
-//! HashGrid vs UniformGrid: build, insert, remove time and query work.
+//! HashGrid and DynamicKdTree vs UniformGrid: build, insert, remove time and query work.
 //!
 //! cargo run --release --bin bench_dynamic -- [output.csv] [--quick]
 
