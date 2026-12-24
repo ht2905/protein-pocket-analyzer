@@ -663,7 +663,7 @@ pub fn verdict(rows: &[CompareRow]) -> Verdict {
 /// How many times fewer distance computations than BruteForce:
 /// `brute_calls / index_calls`. `None` if the index made no calls.
 pub fn work_ratio(brute_calls: u64, index_calls: u64) -> Option<f64> {
-    (index_calls > 0).then(|| brute_calls as f64 / index_calls as f64)
+    (index_calls > 0).then_some(brute_calls as f64 / index_calls as f64)
 }
 
 /// Symmetric difference of an index's hits against BruteForce's.
