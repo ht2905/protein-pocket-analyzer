@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UniformGrid CSR Two-Pass Counting Sort</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --ink: #1a2024;
+      --muted: #526068;
+      --rule: #e2e8f0;
+      --blue: #0072b2;
+      --blue-fill: #e8f3fa;
+      --teal: #008764;
+      --teal-fill: #e6f6f1;
+      --amber: #c26a00;
+      --amber-fill: #fef3e2;
+      --purple: #6b46c1;
+      --purple-fill: #f3eefe;
+      --sans: "Fira Sans", "Liberation Sans", system-ui, sans-serif;
+      --mono: "Fira Code", "Cascadia Mono", ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      line-height: 1.45;
+    }
+    body.embed-mode { padding: 2px 6px; background: transparent; }
+    body.embed-mode .panel { padding: 7px 10px; }
+    body.embed-mode .code-block { line-height: 1.32; font-size: 12px; }
+    body.embed-mode .step-desc { font-size: 13.5px; line-height: 1.32; }
+    body.embed-mode .controls { padding: 4px 0 6px; }
+    body.embed-mode .grid { margin-top: 6px; }
+    body.embed-mode.embed-alabaster { background: #faf8f5; }
+
+    .sheet { max-width: 1180px; margin: 0 auto; }
+    header { padding-bottom: 10px; border-bottom: 1.5px solid var(--ink); margin-bottom: 10px; }
+    body.embed-mode header, body.embed-mode footer { display: none; }
+    h1 { margin: 0; font-size: 20px; font-weight: 700; }
+    .subtitle { margin: 2px 0 0; font-size: 13.5px; color: var(--muted); }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 0 10px;
+      border-bottom: 1px solid var(--rule);
+      flex-wrap: wrap;
+    }
+    .btn-group { display: flex; gap: 8px; align-items: center; }
+    button {
+      font-family: var(--sans);
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink);
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 3px;
+      padding: 6px 14px;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); }
+    button.primary { background: var(--blue-fill); border-color: var(--blue); color: #004c78; }
+    button:disabled { opacity: 0.4; cursor: default; }
+    .step-counter { font-family: var(--mono); font-size: 14px; font-weight: 600; color: var(--muted); }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.48fr) minmax(290px, 0.85fr);
+      gap: 18px;
+      margin-top: 12px;
+      align-items: start;
+    }
+    @media (max-width: 840px) { .workspace { grid-template-columns: 1fr; } }
+
+    svg#stage {
+      width: 100%;
+      height: auto;
+      display: block;
+      border: 1px solid var(--rule);
+      background: #ffffff;
+    }
+
+    .side { display: flex; flex-direction: column; gap: 10px; }
+    .panel { border: 1px solid var(--rule); background: #fff; padding: 10px 12px; }
+    .panel-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin: 0 0 6px;
+    }
+    .step-desc { font-size: 15px; margin: 0; line-height: 1.42; }
+
+    pre.code {
+      margin: 0;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.5;
+      font-variant-ligatures: none;
+    }
+    .code-line {
+      display: block;
+      padding: 1px 6px 1px 8px;
+      border-left: 3px solid transparent;
+      white-space: pre;
+    }
+    .code-line.active {
+      border-left-color: var(--blue);
+      background: var(--blue-fill);
+      color: #003e61;
+      font-weight: 600;
+    }
+
+    footer {
+      margin-top: 12px;
+      padding-top: 8px;
+      border-top: 1px solid var(--rule);
+      font-size: 13px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="sheet">
+    <header>
+      <h1>UniformGrid CSR Build — Two-Pass Counting Sort</h1>
+      <p class="subtitle">Pack 6 atoms into one flat <code>atom_ids[]</code> array indexed by <code>cell_start[]</code> — zero per-cell allocations.</p>
+    </header>
+
+    <div class="controls">
+      <div class="btn-group">
+        <button id="btn-prev" type="button">← Prev</button>
+        <button id="btn-next" type="button" class="primary">Next →</button>
+        <button id="btn-reset" type="button">Reset</button>
+      </div>
+      <span id="step-counter" class="step-counter">Step 1 / 6</span>
+    </div>
+
+    <section class="workspace">
+      <svg id="stage" viewBox="0 0 700 430" role="img" aria-label="UniformGrid CSR counting sort diagram"></svg>
+      <div class="side">
+        <div class="panel">
+          <div class="panel-title">What Happens</div>
+          <p id="step-desc" class="step-desc"></p>
+        </div>
+        <div class="panel">
+          <div class="panel-title">Algorithm 2 (GRID-BUILD)</div>
+          <pre class="code" id="code-block">
+<span class="code-line" data-line="0">cell[i] &lt;- cy*nx + cx   // O(n)</span>
+<span class="code-line" data-line="1">count[c+1] += 1         // pass 1</span>
+<span class="code-line" data-line="2">cell_start &lt;- prefix(count)</span>
+<span class="code-line" data-line="3">next &lt;- copy(cell_start)</span>
+<span class="code-line" data-line="4">for i in 0..n-1:        // pass 2</span>
+<span class="code-line" data-line="5">  atom_ids[next[cell[i]]] &lt;- i</span>
+<span class="code-line" data-line="6">  next[cell[i]] += 1</span></pre>
+        </div>
+        <div class="panel">
+          <div class="panel-title">Why CSR Matters</div>
+          <p class="step-desc" style="font-size: 14px; color: #526068;">
+            <strong>A0</strong> and <strong>A5</strong> start at opposite ends of the input array yet end up side by side in <code>atom_ids[2..4]</code>. One slice read scans cell (2, 1) sequentially in L1 cache.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <strong>Gotcha:</strong> Always compute cell coordinates with <code>floor((x - lo) / s)</code> — raw integer cast truncates negative PDB coordinates toward zero.
+    </footer>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const IS_EMBED = params.has("embed");
+    if (IS_EMBED) {
+      document.body.classList.add("embed-mode");
+      if (params.get("bg") === "alabaster") document.body.classList.add("embed-alabaster");
+    }
+
+    // Verified shared 6-atom pocket (h = 4.0 Å, 4x3 grid -> 12 cells)
+    const ATOMS = [
+      { id: "A0", i: 0, cell: 6, label: "(2,1)" },
+      { id: "A1", i: 1, cell: 0, label: "(0,0)" },
+      { id: "A2", i: 2, cell: 5, label: "(1,1)" },
+      { id: "A3", i: 3, cell: 7, label: "(3,1)" },
+      { id: "A4", i: 4, cell: 8, label: "(0,2)" },
+      { id: "A5", i: 5, cell: 6, label: "(2,1)" },
+    ];
+    // Show only the 5 occupied cells (+ notation that empty cells have count 0)
+    const OCC = [0, 5, 6, 7, 8];
+    const CELL_LABEL = { 0: "(0,0)", 5: "(1,1)", 6: "(2,1)", 7: "(3,1)", 8: "(0,2)" };
+    const CELL_COLOR = {
+      0: { fill: "#e8f3fa", stroke: "#0072b2" },
+      5: { fill: "#e6f6f1", stroke: "#008764" },
+      6: { fill: "#fef3e2", stroke: "#c26a00" },
+      7: { fill: "#f3eefe", stroke: "#6b46c1" },
+      8: { fill: "#fdf2f2", stroke: "#b43b28" },
+    };
+
+    const STEPS = [
+      {
+        title: "0. Input atoms (unsorted)",
+        line: 0,
+        desc: "Start with 6 atoms A0..A5 in arbitrary PDB order. Notice A0 and A5 are far apart in memory even though both sit in cell (2, 1).",
+        showCell: false, showCount: false, showOffsets: false, scattered: 0, querySlice: false,
+      },
+      {
+        title: "1. Compute cell index c = cy·4 + cx",
+        line: 0,
+        desc: "Map each atom to its flat row-major cell ID (h = 4 Å, 4×3 grid). A0 and A5 both hash to cell 6 — coordinates (2, 1).",
+        showCell: true, showCount: false, showOffsets: false, scattered: 0, querySlice: false,
+      },
+      {
+        title: "2. Pass 1 — Count atoms per cell",
+        line: 1,
+        desc: "One linear pass tallies populations: cell 0 → 1, cell 5 → 1, cell 6 → 2, cell 7 → 1, cell 8 → 1. Empty cells stay 0.",
+        showCell: true, showCount: true, showOffsets: false, scattered: 0, querySlice: false,
+      },
+      {
+        title: "3. Prefix sum → cell_start[]",
+        line: 2,
+        desc: "Running sum turns counts into exact slice starts in atom_ids[]: cell 0 owns [0..1), cell 5 [1..2), cell 6 [2..4), cell 7 [4..5), cell 8 [5..6).",
+        showCell: true, showCount: true, showOffsets: true, scattered: 0, querySlice: false,
+      },
+      {
+        title: "4. Pass 2 — Scatter A0..A5 in order",
+        line: 5,
+        desc: "Walk i = 0..5 again using a cursor copy next[]. Visiting ascending i keeps IDs sorted inside every cell: atom_ids = [A1, A2, A0, A5, A3, A4].",
+        showCell: true, showCount: true, showOffsets: true, scattered: 6, querySlice: false,
+      },
+      {
+        title: "5. Query cell (2, 1) — contiguous slice",
+        line: 6,
+        desc: "Reading cell 6 is just atom_ids[cell_start[6]..cell_start[7]] = atom_ids[2..4] = [A0, A5]. One cache line, zero pointer chasing.",
+        showCell: true, showCount: true, showOffsets: true, scattered: 6, querySlice: true,
+      },
+    ];
+
+    const FINAL_ORDER = [
+      { id: "A1", cell: 0 },
+      { id: "A2", cell: 5 },
+      { id: "A0", cell: 6 },
+      { id: "A5", cell: 6 },
+      { id: "A3", cell: 7 },
+      { id: "A4", cell: 8 },
+    ];
+    const COUNTS = { 0: 1, 5: 1, 6: 2, 7: 1, 8: 1 };
+    const OFFSETS = { 0: 0, 5: 1, 6: 2, 7: 4, 8: 5 };
+
+    let step = 0;
+
+    function el(tag, attrs = {}, parent = null) {
+      const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+      if (parent) parent.appendChild(n);
+      return n;
+    }
+
+    function text(str, x, y, attrs = {}, parent = null) {
+      const t = el("text", { x, y, "font-family": "Fira Code, monospace", ...attrs }, parent);
+      t.textContent = str;
+      return t;
+    }
+
+    function render() {
+      const s = STEPS[step];
+      const svg = document.getElementById("stage");
+      svg.innerHTML = "";
+
+      // Row 1: Input atoms A0..A5
+      text("INPUT: points[0..5] (PDB order)", 34, 42, { "font-size": 13, "font-weight": 700, fill: "#526068", "font-family": "Fira Sans, sans-serif" }, svg);
+      ATOMS.forEach((a, i) => {
+        const x = 34 + i * 105;
+        const y = 56;
+        const c = s.showCell ? CELL_COLOR[a.cell] : { fill: "#ffffff", stroke: "#94a3b8" };
+        el("rect", { x, y, width: 92, height: 50, rx: 4, fill: c.fill, stroke: c.stroke, "stroke-width": s.querySlice && a.cell === 6 ? 2.8 : 1.6 }, svg);
+        text(a.id, x + 46, y + 23, { "text-anchor": "middle", "font-size": 15, "font-weight": 700, fill: "#1a2024" }, svg);
+        if (s.showCell) {
+          text(`c=${a.cell} ${a.label}`, x + 46, y + 41, { "text-anchor": "middle", "font-size": 11.5, fill: "#475569" }, svg);
+        } else {
+          text(`idx=${i}`, x + 46, y + 41, { "text-anchor": "middle", "font-size": 11.5, fill: "#64748b" }, svg);
+        }
+      });
+
+      // Row 2: Occupied cell counts & prefix sums
+      const row2Y = 178;
+      text("OCCUPIED CELLS (empty cells c=1..4, 9..11 have count = 0)", 34, row2Y - 14, { "font-size": 13, "font-weight": 700, fill: "#526068", "font-family": "Fira Sans, sans-serif" }, svg);
+      OCC.forEach((cid, idx) => {
+        const x = 34 + idx * 126;
+        const c = CELL_COLOR[cid];
+        const active = s.querySlice && cid === 6;
+        el("rect", {
+          x, y: row2Y, width: 112, height: 76, rx: 4,
+          fill: s.showCount ? c.fill : "#f8fafc",
+          stroke: s.showCount ? c.stroke : "#cbd5e1",
+          "stroke-width": active ? 3 : 1.5,
+        }, svg);
+        text(`c=${cid} ${CELL_LABEL[cid]}`, x + 56, row2Y + 21, { "text-anchor": "middle", "font-size": 12.5, "font-weight": 700, fill: "#1a2024" }, svg);
+        text(`count = ${s.showCount ? COUNTS[cid] : "?"}`, x + 56, row2Y + 44, { "text-anchor": "middle", "font-size": 12.5, fill: "#334155" }, svg);
+        text(`start = ${s.showOffsets ? OFFSETS[cid] : "?"}`, x + 56, row2Y + 64, { "text-anchor": "middle", "font-size": 12.5, "font-weight": s.showOffsets ? 700 : 400, fill: s.showOffsets ? "#004c78" : "#94a3b8" }, svg);
+      });
+
+      // Row 3: Flat CSR atom_ids[]
+      const row3Y = 326;
+      text("OUTPUT: flat atom_ids[0..5] (contiguous CSR array)", 34, row3Y - 14, { "font-size": 13, "font-weight": 700, fill: "#526068", "font-family": "Fira Sans, sans-serif" }, svg);
+      FINAL_ORDER.forEach((slot, k) => {
+        const x = 34 + k * 105;
+        const filled = k < s.scattered;
+        const c = filled ? CELL_COLOR[slot.cell] : { fill: "#f8fafc", stroke: "#cbd5e1" };
+        const hi = s.querySlice && slot.cell === 6;
+        el("rect", {
+          x, y: row3Y, width: 92, height: 58, rx: 4,
+          fill: c.fill, stroke: c.stroke, "stroke-width": hi ? 3 : 1.6,
+        }, svg);
+        text(`[${k}]`, x + 46, row3Y + 18, { "text-anchor": "middle", "font-size": 11.5, fill: "#64748b" }, svg);
+        text(filled ? slot.id : "—", x + 46, row3Y + 41, { "text-anchor": "middle", "font-size": 16, "font-weight": 700, fill: filled ? "#1a2024" : "#94a3b8" }, svg);
+      });
+
+      // Highlight bracket for cell 6 slice [2..4)
+      if (s.showOffsets) {
+        const bx1 = 34 + 2 * 105;
+        const bx2 = 34 + 4 * 105 - 13;
+        el("path", {
+          d: `M ${bx1} ${row3Y + 66} L ${bx1} ${row3Y + 74} L ${bx2} ${row3Y + 74} L ${bx2} ${row3Y + 66}`,
+          fill: "none", stroke: "#c26a00", "stroke-width": s.querySlice ? 2.8 : 1.6,
+        }, svg);
+        text("cell 6 slice [2..4): A0, A5 adjacent", (bx1 + bx2) / 2, row3Y + 91, {
+          "text-anchor": "middle", "font-size": 12.5, "font-weight": 700, fill: "#7c3d00", "font-family": "Fira Sans, sans-serif",
+        }, svg);
+      }
+
+      // Connector arrows on scatter/query
+      if (s.scattered === 6) {
+        const starts = [
+          { fromIdx: 1, toIdx: 0, cell: 0 },
+          { fromIdx: 2, toIdx: 1, cell: 5 },
+          { fromIdx: 0, toIdx: 2, cell: 6 },
+          { fromIdx: 5, toIdx: 3, cell: 6 },
+          { fromIdx: 3, toIdx: 4, cell: 7 },
+          { fromIdx: 4, toIdx: 5, cell: 8 },
+        ];
+        starts.forEach(({ fromIdx, toIdx, cell }) => {
+          const x1 = 34 + OCC.indexOf(cell) * 126 + 56;
+          const y1 = row2Y + 76;
+          const x2 = 34 + toIdx * 105 + 46;
+          const y2 = row3Y;
+          el("line", {
+            x1, y1, x2, y2,
+            stroke: CELL_COLOR[cell].stroke,
+            "stroke-width": s.querySlice && cell === 6 ? 2.6 : 1.2,
+            opacity: s.querySlice && cell !== 6 ? 0.22 : 0.85,
+          }, svg);
+        });
+      }
+
+      document.getElementById("step-counter").textContent = `Step ${step + 1} / ${STEPS.length}`;
+      document.getElementById("step-desc").textContent = s.desc;
+      document.querySelectorAll("#code-block .code-line").forEach((n) => {
+        n.classList.toggle("active", Number(n.dataset.line) === s.line);
+      });
+      document.getElementById("btn-prev").disabled = step === 0;
+      document.getElementById("btn-next").disabled = step === STEPS.length - 1;
+    }
+
+    document.getElementById("btn-prev").addEventListener("click", () => { step = Math.max(0, step - 1); render(); });
+    document.getElementById("btn-next").addEventListener("click", () => { step = Math.min(STEPS.length - 1, step + 1); render(); });
+    document.getElementById("btn-reset").addEventListener("click", () => { step = 0; render(); });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "j" || (!IS_EMBED && e.key === "ArrowRight")) { step = Math.min(STEPS.length - 1, step + 1); render(); }
+      else if (e.key === "k" || (!IS_EMBED && e.key === "ArrowLeft")) { step = Math.max(0, step - 1); render(); }
+    });
+    render();
+  </script>
+</body>
+</html>

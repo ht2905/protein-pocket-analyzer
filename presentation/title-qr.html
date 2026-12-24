@@ -1,0 +1,10 @@
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const titleSlide = document.getElementById("title-slide");
+  if (!titleSlide || titleSlide.querySelector(".title-qr")) return;
+  const qr = document.createElement("div");
+  qr.className = "title-qr";
+  qr.innerHTML = '<img src="figures/qr-slides.svg" alt="QR code for interactive slides"><span>dsa-pocket.hoangqtran.com</span>';
+  titleSlide.appendChild(qr);
+});
+</script>

@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HashGrid Dynamic Spatial Hash Map</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --ink: #1a2024;
+      --muted: #526068;
+      --rule: #e2e8f0;
+      --blue: #0072b2;
+      --blue-fill: #e8f3fa;
+      --teal: #008764;
+      --teal-fill: #e6f6f1;
+      --amber: #c26a00;
+      --amber-fill: #fef3e2;
+      --danger: #b43b28;
+      --danger-fill: #fdf2f2;
+      --sans: "Fira Sans", "Liberation Sans", system-ui, sans-serif;
+      --mono: "Fira Code", "Cascadia Mono", ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      line-height: 1.45;
+    }
+    body.embed-mode { padding: 4px 8px; background: transparent; }
+    body.embed-mode.embed-alabaster { background: #faf8f5; }
+
+    .sheet { max-width: 1180px; margin: 0 auto; }
+    header { padding-bottom: 10px; border-bottom: 1.5px solid var(--ink); margin-bottom: 10px; }
+    body.embed-mode header, body.embed-mode footer { display: none; }
+    h1 { margin: 0; font-size: 20px; font-weight: 700; }
+    .subtitle { margin: 2px 0 0; font-size: 13.5px; color: var(--muted); }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 0 10px;
+      border-bottom: 1px solid var(--rule);
+      flex-wrap: wrap;
+    }
+    .btn-group { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    button {
+      font-family: var(--sans);
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--ink);
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 3px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--blue); color: var(--blue); }
+    button.primary { background: var(--blue-fill); border-color: var(--blue); color: #004c78; }
+    button.active { background: var(--teal-fill); border-color: var(--teal); color: #00523d; }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.32fr) minmax(320px, 0.98fr);
+      gap: 18px;
+      margin-top: 12px;
+      align-items: start;
+    }
+    @media (max-width: 840px) { .workspace { grid-template-columns: 1fr; } }
+
+    svg#stage {
+      width: 100%;
+      height: auto;
+      display: block;
+      border: 1px solid var(--rule);
+      background: #ffffff;
+      cursor: crosshair;
+    }
+
+    .side { display: flex; flex-direction: column; gap: 10px; }
+    .panel { border: 1px solid var(--rule); background: #fff; padding: 10px 12px; }
+    .panel-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin: 0 0 6px;
+    }
+    .status { font-size: 14.5px; margin: 0; color: var(--ink); }
+
+    .map-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+    .map-table th {
+      text-align: left;
+      font-size: 11.5px;
+      color: var(--muted);
+      border-bottom: 1px solid var(--ink);
+      padding: 4px 6px;
+      font-family: var(--sans);
+    }
+    .map-table td {
+      padding: 4px 6px;
+      border-bottom: 1px solid var(--rule);
+    }
+    .map-table tr.hit td { background: var(--teal-fill); }
+    .free-strip {
+      font-family: var(--mono);
+      font-size: 13.5px;
+      padding: 5px 8px;
+      background: var(--amber-fill);
+      border-left: 3px solid var(--amber);
+      color: #7c3d00;
+    }
+    footer {
+      margin-top: 12px;
+      padding-top: 8px;
+      border-top: 1px solid var(--rule);
+      font-size: 13px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="sheet">
+    <header>
+      <h1>HashGrid — Unbounded Dynamic Spatial Hash Map</h1>
+      <p class="subtitle">Click empty space to <strong>insert</strong> an atom (reuses freed slot IDs LIFO). Click an atom to <strong>remove</strong> it (<code>swap_remove</code>).</p>
+    </header>
+
+    <div class="controls">
+      <div class="btn-group">
+        <button id="btn-far" type="button" class="primary">Insert negative (−2, 10)</button>
+        <button id="btn-query" type="button">Toggle query circle</button>
+        <button id="btn-reset" type="button">Reset</button>
+      </div>
+      <span id="counts" style="font-family: var(--mono); font-size: 14px; color: #526068;">6 live · 5 cells</span>
+    </div>
+
+    <section class="workspace">
+      <svg id="stage" viewBox="0 0 600 400" role="img" aria-label="Interactive HashGrid canvas"></svg>
+      <div class="side">
+        <div class="panel">
+          <div class="panel-title">Last Operation</div>
+          <p id="status" class="status">Ready. Click empty grid space to insert, or click any atom dot to delete it.</p>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">LIFO free[] stack (recycled IDs)</div>
+          <div id="free-strip" class="free-strip">free = [] (next new slot: 6)</div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">HashMap&lt;(cx, cy), Vec&lt;id&gt;&gt;</div>
+          <table class="map-table">
+            <thead>
+              <tr><th>Key (cx, cy)</th><th>Bucket Vec</th><th>Status</th></tr>
+            </thead>
+            <tbody id="map-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <strong>Trade-off vs. UniformGrid:</strong> Only occupied cells are stored (works even at negative or distant coordinates), at the cost of hash lookups and <code>O(cell pop)</code> <code>swap_remove</code> on delete.
+    </footer>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const IS_EMBED = params.has("embed");
+    if (IS_EMBED) {
+      document.body.classList.add("embed-mode");
+      if (params.get("bg") === "alabaster") document.body.classList.add("embed-alabaster");
+    }
+
+    const H = 4.0;
+    const XMIN = -4, XMAX = 16, YMIN = 0, YMAX = 12;
+    const PAD_L = 38, PAD_T = 18, PLOT_W = 540, PLOT_H = 350;
+    const sx = (x) => PAD_L + ((x - XMIN) / (XMAX - XMIN)) * PLOT_W;
+    const sy = (y) => PAD_T + ((YMAX - y) / (YMAX - YMIN)) * PLOT_H;
+    const ix = (px) => XMIN + ((px - PAD_L) / PLOT_W) * (XMAX - XMIN);
+    const iy = (py) => YMAX - ((py - PAD_T) / PLOT_H) * (YMAX - YMIN);
+    const rx = (v) => (v / (XMAX - XMIN)) * PLOT_W;
+
+    const Q = { x: 6.5, y: 6.5 }, QR = 3.0;
+    let showQuery = false;
+    let points = [];
+    let free = [];
+    let cells = new Map();
+    let lastMsg = "";
+
+    function cellKey(cx, cy) { return `${cx},${cy}`; }
+    function toCell(x, y) { return [Math.floor(x / H), Math.floor(y / H)]; }
+
+    function initState() {
+      points = [];
+      free = [];
+      cells = new Map();
+      const seed = [
+        [8.5, 6.5], [2.0, 2.0], [5.5, 6.0], [14.5, 7.5], [3.0, 9.5], [9.5, 5.0],
+      ];
+      seed.forEach(([x, y]) => insertPoint(x, y, true));
+      lastMsg = "Loaded shared 6-atom pocket (h = 4 Å). Click any cell to insert, or click an atom to remove.";
+      render();
+    }
+
+    function insertPoint(x, y, silent = false) {
+      let id;
+      let reused = false;
+      if (free.length > 0) {
+        id = free.pop();
+        reused = true;
+      } else {
+        id = points.length;
+        points.push(null);
+      }
+      points[id] = { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) };
+      const [cx, cy] = toCell(x, y);
+      const key = cellKey(cx, cy);
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(id);
+      if (!silent) {
+        lastMsg = `Inserted A${id} at (${points[id].x}, ${points[id].y}) → cell (${cx}, ${cy}). ${reused ? `Reused slot A${id} from free[] (LIFO).` : `Allocated new slot A${id}.`}`;
+      }
+    }
+
+    function removePoint(id) {
+      const p = points[id];
+      if (!p) return;
+      const [cx, cy] = toCell(p.x, p.y);
+      const key = cellKey(cx, cy);
+      const bucket = cells.get(key);
+      const pos = bucket.indexOf(id);
+      const last = bucket[bucket.length - 1];
+      let note = "";
+      if (pos !== bucket.length - 1) {
+        bucket[pos] = last;
+        note = `swap_remove moved A${last} into slot ${pos}.`;
+      } else {
+        note = "Popped from end of bucket.";
+      }
+      bucket.pop();
+      if (bucket.length === 0) cells.delete(key);
+      points[id] = null;
+      free.push(id);
+      lastMsg = `Removed A${id} from cell (${cx}, ${cy}). ${note} Pushed ${id} onto free[].`;
+      render();
+    }
+
+    function el(tag, attrs = {}, parent = null) {
+      const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+      if (parent) parent.appendChild(n);
+      return n;
+    }
+
+    function queryCells() {
+      const out = new Set();
+      if (!showQuery) return out;
+      const cx0 = Math.floor((Q.x - QR) / H), cx1 = Math.floor((Q.x + QR) / H);
+      const cy0 = Math.floor((Q.y - QR) / H), cy1 = Math.floor((Q.y + QR) / H);
+      for (let cy = cy0; cy <= cy1; cy++) {
+        for (let cx = cx0; cx <= cx1; cx++) {
+          out.add(cellKey(cx, cy));
+        }
+      }
+      return out;
+    }
+
+    function render() {
+      const svg = document.getElementById("stage");
+      svg.innerHTML = "";
+      const qCells = queryCells();
+
+      // Draw grid cells
+      for (let cy = 0; cy < 3; cy++) {
+        for (let cx = -1; cx < 4; cx++) {
+          const k = cellKey(cx, cy);
+          const occ = cells.has(k);
+          const inQ = qCells.has(k);
+          let fill = "#ffffff";
+          if (inQ && occ) fill = "#e6f6f1";
+          else if (inQ && !occ) fill = "#f1f5f9";
+          else if (occ) fill = "#e8f3fa";
+          el("rect", {
+            x: sx(cx * H), y: sy((cy + 1) * H),
+            width: rx(H), height: sy(cy * H) - sy((cy + 1) * H),
+            fill,
+            stroke: inQ ? "#008764" : "#cbd5e1",
+            "stroke-width": inQ ? 2 : 1,
+          }, svg);
+          const t = el("text", {
+            x: sx(cx * H) + 6, y: sy((cy + 1) * H) + 15,
+            "font-size": 11, fill: occ ? "#004c78" : "#94a3b8", "font-family": "Fira Code, monospace",
+          }, svg);
+          t.textContent = `(${cx},${cy})`;
+        }
+      }
+
+      // Highlight x = 0 axis (negative coords to the left!)
+      el("line", { x1: sx(0), y1: sy(YMIN), x2: sx(0), y2: sy(YMAX), stroke: "#1a2024", "stroke-width": 1.6, "stroke-dasharray": "4,3" }, svg);
+
+      // Axis labels
+      for (let gx = XMIN; gx <= XMAX; gx += 4) {
+        const t = el("text", { x: sx(gx), y: sy(YMIN) + 18, "text-anchor": "middle", "font-size": 12, fill: "#526068", "font-family": "Fira Code, monospace" }, svg);
+        t.textContent = gx;
+      }
+      for (let gy = YMIN; gy <= YMAX; gy += 4) {
+        const t = el("text", { x: sx(XMIN) - 8, y: sy(gy) + 4, "text-anchor": "end", "font-size": 12, fill: "#526068", "font-family": "Fira Code, monospace" }, svg);
+        t.textContent = gy;
+      }
+
+      // Optional query circle
+      if (showQuery) {
+        el("circle", {
+          cx: sx(Q.x), cy: sy(Q.y), r: rx(QR),
+          fill: "rgba(0, 135, 100, 0.08)", stroke: "#008764", "stroke-width": 2, "stroke-dasharray": "5,4",
+        }, svg);
+        el("circle", { cx: sx(Q.x), cy: sy(Q.y), r: 5, fill: "#008764" }, svg);
+      }
+
+      // Atoms
+      points.forEach((p, id) => {
+        if (!p) return;
+        const g = el("g", { style: "cursor: pointer;" }, svg);
+        el("circle", {
+          cx: sx(p.x), cy: sy(p.y), r: 13,
+          fill: "#0072b2", stroke: "#ffffff", "stroke-width": 2,
+        }, g);
+        const t = el("text", {
+          x: sx(p.x), y: sy(p.y) + 4.5, "text-anchor": "middle",
+          "font-size": 11.5, "font-weight": 700, fill: "#ffffff", "font-family": "Fira Code, monospace",
+        }, g);
+        t.textContent = `A${id}`;
+        g.addEventListener("click", (e) => {
+          e.stopPropagation();
+          removePoint(id);
+        });
+      });
+
+      // Right-hand side updates
+      const live = points.filter(Boolean).length;
+      document.getElementById("counts").textContent = `${live} live · ${cells.size} occupied cells`;
+      document.getElementById("status").textContent = lastMsg;
+      document.getElementById("free-strip").textContent = `free = [${free.join(", ")}] (next new slot: ${points.length})`;
+
+      const tbody = document.getElementById("map-body");
+      tbody.innerHTML = "";
+      const keys = Array.from(cells.keys()).sort();
+      keys.forEach((k) => {
+        const tr = document.createElement("tr");
+        const inQ = qCells.has(k);
+        if (inQ) tr.classList.add("hit");
+        const vec = cells.get(k).map((i) => `A${i}`).join(", ");
+        tr.innerHTML = `<td>(${k.replace(",", ", ")})</td><td>[${vec}]</td><td>${inQ ? "scanned" : "occupied"}</td>`;
+        tbody.appendChild(tr);
+      });
+      document.getElementById("btn-query").classList.toggle("active", showQuery);
+    }
+
+    document.getElementById("stage").addEventListener("click", (e) => {
+      const svg = e.currentTarget;
+      const pt = svg.createSVGPoint();
+      pt.x = e.clientX;
+      pt.y = e.clientY;
+      const loc = pt.matrixTransform(svg.getScreenCTM().inverse());
+      const x = ix(loc.x), y = iy(loc.y);
+      if (x < XMIN || x > XMAX || y < YMIN || y > YMAX) return;
+      insertPoint(x, y);
+      render();
+    });
+
+    document.getElementById("btn-far").addEventListener("click", () => {
+      insertPoint(-2.0, 10.0);
+      render();
+    });
+    document.getElementById("btn-query").addEventListener("click", () => {
+      showQuery = !showQuery;
+      lastMsg = showQuery
+        ? `Query r = ${QR.toFixed(1)} Å around q(6.5, 6.5): green cells hit the HashMap; gray cells return None (failed lookup).`
+        : "Query overlay hidden.";
+      render();
+    });
+    document.getElementById("btn-reset").addEventListener("click", initState);
+
+    initState();
+  </script>
+</body>
+</html>

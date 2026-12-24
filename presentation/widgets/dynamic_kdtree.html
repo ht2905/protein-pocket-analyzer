@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DynamicKdTree — Tombstones, Pending Buffer, Compaction</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --ink: #1a2024;
+      --muted: #526068;
+      --rule: #e2e8f0;
+      --blue: #0072b2;
+      --blue-fill: #e8f3fa;
+      --teal: #008764;
+      --teal-fill: #e6f6f1;
+      --amber: #c26a00;
+      --amber-fill: #fef3e2;
+      --danger: #b43b28;
+      --danger-fill: #fdf2f2;
+      --sans: "Fira Sans", "Liberation Sans", system-ui, sans-serif;
+      --mono: "Fira Code", "Cascadia Mono", ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      line-height: 1.45;
+    }
+    body.embed-mode { padding: 4px 8px; background: transparent; }
+    body.embed-mode.embed-alabaster { background: #faf8f5; }
+
+    .sheet { max-width: 1180px; margin: 0 auto; }
+    header { padding-bottom: 10px; border-bottom: 1.5px solid var(--ink); margin-bottom: 10px; }
+    body.embed-mode header, body.embed-mode footer { display: none; }
+    h1 { margin: 0; font-size: 20px; font-weight: 700; }
+    .subtitle { margin: 2px 0 0; font-size: 13.5px; color: var(--muted); }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 0 10px;
+      border-bottom: 1px solid var(--rule);
+      flex-wrap: wrap;
+    }
+    .btn-group { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    button {
+      font-family: var(--sans);
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 3px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); }
+    button.primary { background: var(--amber-fill); border-color: var(--amber); color: #7c3d00; }
+    button.danger { background: var(--danger-fill); border-color: var(--danger); color: #8c2a1b; }
+    button.teal { background: var(--teal-fill); border-color: var(--teal); color: #00523d; }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(290px, 0.85fr);
+      gap: 18px;
+      margin-top: 12px;
+      align-items: start;
+    }
+    @media (max-width: 840px) { .workspace { grid-template-columns: 1fr; } }
+
+    .boxes {
+      display: grid;
+      grid-template-columns: 1.35fr 0.65fr;
+      gap: 12px;
+    }
+    .zone {
+      border: 1.5px solid var(--rule);
+      background: #ffffff;
+      padding: 12px;
+      min-height: 250px;
+    }
+    .zone.tree-zone { border-top: 3px solid var(--blue); }
+    .zone.pending-zone { border-top: 3px solid var(--amber); }
+    .zone-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .zone-title span { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip {
+      font-family: var(--mono);
+      font-size: 13.5px;
+      font-weight: 700;
+      padding: 8px 12px;
+      border-radius: 3px;
+      border: 1.5px solid var(--blue);
+      background: var(--blue-fill);
+      color: #004c78;
+      cursor: pointer;
+    }
+    .chip.dead {
+      border-color: var(--danger);
+      border-style: dashed;
+      background: var(--danger-fill);
+      color: #8c2a1b;
+      text-decoration: line-through;
+      cursor: default;
+    }
+    .chip.pending {
+      border-color: var(--amber);
+      background: var(--amber-fill);
+      color: #7c3d00;
+    }
+
+    .meter-box {
+      border: 1px solid var(--rule);
+      background: #fff;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .meter-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .meter-label span.num { font-family: var(--mono); color: var(--muted); }
+    .bar {
+      height: 10px;
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      overflow: hidden;
+    }
+    .bar-fill { height: 100%; transition: width 0.2s; }
+    .bar-fill.amber { background: var(--amber); }
+    .bar-fill.danger { background: var(--danger); }
+
+    .banner {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-left: 4px solid var(--blue);
+      background: var(--blue-fill);
+      font-size: 14px;
+      color: #003e61;
+    }
+    .banner.compact {
+      border-left-color: var(--teal);
+      background: var(--teal-fill);
+      color: #00523d;
+      font-weight: 600;
+    }
+
+    footer {
+      margin-top: 12px;
+      padding-top: 8px;
+      border-top: 1px solid var(--rule);
+      font-size: 13px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="sheet">
+    <header>
+      <h1>DynamicKdTree — Tombstones, Pending Buffer &amp; Compaction</h1>
+      <p class="subtitle">O(1) edits wrap the static flat-arena <code>KdTree</code>. Demo thresholds: <code>pending ≥ 4</code> or <code>tombstones ≥ 25%</code> (production uses <code>max(√n, 64)</code> and <code>25%</code>).</p>
+    </header>
+
+    <div class="controls">
+      <div class="btn-group">
+        <button id="btn-ins" type="button" class="primary">+ Insert atom</button>
+        <button id="btn-del-tree" type="button" class="danger">− Tombstone tree atom</button>
+        <button id="btn-del-pend" type="button">− Remove pending</button>
+        <button id="btn-rebuild" type="button" class="teal">Compact now</button>
+        <button id="btn-reset" type="button">Reset</button>
+      </div>
+      <span id="rebuild-badge" style="font-family: var(--mono); font-size: 14px; font-weight: 700; color: #00523d;">rebuild_count = 0</span>
+    </div>
+
+    <section class="workspace">
+      <div>
+        <div class="boxes">
+          <div class="zone tree-zone">
+            <div class="zone-title">Static KdTree (click atom to tombstone) <span id="tree-meta">8 slots · 0 dead</span></div>
+            <div id="tree-chips" class="chips"></div>
+          </div>
+          <div class="zone pending-zone">
+            <div class="zone-title">pending[] (linear scan) <span id="pend-meta">0 / 4</span></div>
+            <div id="pend-chips" class="chips"></div>
+          </div>
+        </div>
+        <div id="banner" class="banner">Ready. Insert 4 atoms or tombstone 2 tree atoms (25% of 8) to trigger an automatic compaction rebuild.</div>
+      </div>
+
+      <div>
+        <div class="meter-box">
+          <div class="meter-label">Pending buffer <span><span id="m-pend" class="num">0 / 4</span></span></div>
+          <div class="bar"><div id="bar-pend" class="bar-fill amber" style="width: 0%;"></div></div>
+        </div>
+        <div class="meter-box">
+          <div class="meter-label">Tombstone ratio <span><span id="m-dead" class="num">0% / 25%</span></span></div>
+          <div class="bar"><div id="bar-dead" class="bar-fill danger" style="width: 0%;"></div></div>
+        </div>
+        <div class="meter-box">
+          <div class="meter-label">LIFO free[] stack (reused IDs)</div>
+          <div id="free-view" style="font-family: var(--mono); font-size: 13.5px; color: #526068;">[] (next new ID: 8)</div>
+        </div>
+        <div class="meter-box" style="font-size: 13.5px; color: #526068;">
+          <strong>Query cost right now:</strong><br />
+          <span id="q-cost" style="font-family: var(--mono); color: #1a2024;">static KdTree + 0 linear scans</span>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <strong>Real thresholds in <code>src/dynamic_kdtree.rs</code>:</strong> <code>pending ≥ max(√n, 64)</code> or <code>deleted_in_tree / tree_len ≥ 0.25</code>. External slot IDs stay stable across rebuilds.
+    </footer>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const IS_EMBED = params.has("embed");
+    if (IS_EMBED) {
+      document.body.classList.add("embed-mode");
+      if (params.get("bg") === "alabaster") document.body.classList.add("embed-alabaster");
+    }
+
+    const PEND_LIMIT = 4;
+    const DEAD_RATIO = 0.25;
+
+    let tree = []; // { id, alive }
+    let pending = []; // id[]
+    let free = []; // LIFO recycled ids
+    let nextId = 8;
+    let rebuildCount = 0;
+    let msg = "";
+    let isCompact = false;
+
+    function reset() {
+      tree = Array.from({ length: 8 }, (_, id) => ({ id, alive: true }));
+      pending = [];
+      free = [];
+      nextId = 8;
+      rebuildCount = 0;
+      msg = "Ready. Insert 4 atoms or tombstone 2 tree atoms (25% of 8) to trigger an automatic compaction rebuild.";
+      isCompact = false;
+      render();
+    }
+
+    function compact(reason) {
+      const liveIds = [
+        ...tree.filter((t) => t.alive).map((t) => t.id),
+        ...pending,
+      ].sort((a, b) => a - b);
+      tree = liveIds.map((id) => ({ id, alive: true }));
+      pending = [];
+      rebuildCount += 1;
+      isCompact = true;
+      msg = `COMPACT REBUILD #${rebuildCount} (${reason}): merged ${liveIds.length} live atoms into a fresh balanced KdTree. Tombstones & pending cleared to 0; slot IDs preserved!`;
+    }
+
+    function checkRebuild() {
+      const dead = tree.filter((t) => !t.alive).length;
+      if (pending.length >= PEND_LIMIT) {
+        compact(`pending hit ${pending.length} / ${PEND_LIMIT}`);
+      } else if (tree.length > 0 && dead / tree.length >= DEAD_RATIO) {
+        compact(`tombstones hit ${dead}/${tree.length} = ${Math.round((dead / tree.length) * 100)}%`);
+      }
+    }
+
+    function insertAtom() {
+      isCompact = false;
+      const id = free.length > 0 ? free.pop() : nextId++;
+      const reused = id < nextId - 1 || free.length >= 0;
+      pending.push(id);
+      msg = `Inserted A${id} into pending[] in O(1). Pending now has ${pending.length} atom(s) scanned linearly on every query.`;
+      checkRebuild();
+      render();
+    }
+
+    function tombstoneAtom(id) {
+      isCompact = false;
+      const slot = tree.find((t) => t.id === id && t.alive);
+      if (!slot) return;
+      slot.alive = false;
+      free.push(id);
+      msg = `Marked A${id} as a tombstone in O(1) (pushed ${id} onto free[]). Tree layout unchanged.`;
+      checkRebuild();
+      render();
+    }
+
+    function removePending(id) {
+      isCompact = false;
+      const pos = pending.indexOf(id);
+      if (pos === -1) return;
+      pending.splice(pos, 1);
+      free.push(id);
+      msg = `Removed A${id} directly from pending[] via swap_remove in O(1). No tombstone created.`;
+      render();
+    }
+
+    function render() {
+      const dead = tree.filter((t) => !t.alive).length;
+      const pct = tree.length ? Math.round((dead / tree.length) * 100) : 0;
+
+      const tEl = document.getElementById("tree-chips");
+      tEl.innerHTML = "";
+      tree.forEach((slot) => {
+        const div = document.createElement("button");
+        div.type = "button";
+        div.className = slot.alive ? "chip" : "chip dead";
+        div.textContent = slot.alive ? `A${slot.id}` : `× A${slot.id}`;
+        if (slot.alive) div.addEventListener("click", () => tombstoneAtom(slot.id));
+        else div.disabled = true;
+        tEl.appendChild(div);
+      });
+
+      const pEl = document.getElementById("pend-chips");
+      pEl.innerHTML = "";
+      if (pending.length === 0) {
+        const empty = document.createElement("span");
+        empty.style.cssText = "font-size: 13px; color: #94a3b8;";
+        empty.textContent = "(empty)";
+        pEl.appendChild(empty);
+      } else {
+        pending.forEach((id) => {
+          const div = document.createElement("button");
+          div.type = "button";
+          div.className = "chip pending";
+          div.textContent = `A${id}`;
+          div.addEventListener("click", () => removePending(id));
+          pEl.appendChild(div);
+        });
+      }
+
+      document.getElementById("tree-meta").textContent = `${tree.length} slots · ${dead} dead`;
+      document.getElementById("pend-meta").textContent = `${pending.length} / ${PEND_LIMIT}`;
+      document.getElementById("m-pend").textContent = `${pending.length} / ${PEND_LIMIT}`;
+      document.getElementById("bar-pend").style.width = `${Math.min(100, (pending.length / PEND_LIMIT) * 100)}%`;
+      document.getElementById("m-dead").textContent = `${pct}% / 25%`;
+      document.getElementById("bar-dead").style.width = `${Math.min(100, (pct / 25) * 100)}%`;
+      document.getElementById("free-view").textContent = `[${free.join(", ")}] (next new ID: ${nextId})`;
+      document.getElementById("rebuild-badge").textContent = `rebuild_count = ${rebuildCount}`;
+      document.getElementById("q-cost").textContent = `static KdTree (${dead} skipped) + ${pending.length} linear scans`;
+
+      const ban = document.getElementById("banner");
+      ban.textContent = msg;
+      ban.className = isCompact ? "banner compact" : "banner";
+    }
+
+    document.getElementById("btn-ins").addEventListener("click", insertAtom);
+    document.getElementById("btn-del-tree").addEventListener("click", () => {
+      const alive = tree.filter((t) => t.alive);
+      if (alive.length > 0) tombstoneAtom(alive[0].id);
+    });
+    document.getElementById("btn-del-pend").addEventListener("click", () => {
+      if (pending.length > 0) removePending(pending[pending.length - 1]);
+    });
+    document.getElementById("btn-rebuild").addEventListener("click", () => {
+      compact("manual trigger");
+      render();
+    });
+    document.getElementById("btn-reset").addEventListener("click", reset);
+
+    reset();
+  </script>
+</body>
+</html>

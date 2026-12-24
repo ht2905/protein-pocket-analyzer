@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spatial Grid AABB Corner Pruning Playground</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --ink: #1a2024;
+      --muted: #526068;
+      --rule: #e2e8f0;
+      --blue: #0072b2;
+      --teal: #008764;
+      --amber: #c26a00;
+      --danger: #b43b28;
+      --sans: "Fira Sans", "Liberation Sans", system-ui, sans-serif;
+      --mono: "Fira Code", "Cascadia Mono", ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 20px 24px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      line-height: 1.45;
+    }
+
+    body.embed-mode {
+      padding: 4px 8px;
+      background: transparent;
+    }
+    body.embed-mode.embed-alabaster {
+      background: #faf8f5;
+    }
+
+    .sheet {
+      max-width: 1180px;
+      margin: 0 auto;
+    }
+
+    header {
+      padding-bottom: 10px;
+      border-bottom: 1.5px solid var(--ink);
+      margin-bottom: 10px;
+    }
+    body.embed-mode header,
+    body.embed-mode footer { display: none; }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .subtitle {
+      margin: 2px 0 0;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(290px, 0.85fr);
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 820px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    svg#stage {
+      width: 100%;
+      height: auto;
+      display: block;
+      border: 1px solid var(--rule);
+      background: #ffffff;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    .side {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .ctrl-box {
+      border: 1px solid var(--rule);
+      background: #fff;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .slider-row label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 14.5px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .slider-row label span.val {
+      font-family: var(--mono);
+      color: var(--blue);
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--blue);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 14.5px;
+      font-weight: 600;
+      padding-top: 6px;
+      border-top: 1px solid var(--rule);
+    }
+    .toggle-row input {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--teal);
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .stat {
+      border: 1px solid var(--rule);
+      background: #fff;
+      padding: 8px 11px;
+    }
+    .stat .lbl {
+      font-size: 12px;
+      color: var(--muted);
+      display: block;
+    }
+    .stat strong {
+      font-family: var(--mono);
+      font-size: 17px;
+      color: var(--ink);
+    }
+    .stat.good strong { color: var(--teal); }
+    .stat.bad strong { color: var(--danger); }
+
+    .legend {
+      border: 1px solid var(--rule);
+      background: #fff;
+      padding: 10px 12px;
+      font-size: 13.5px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 10px;
+    }
+    .leg-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .swatch {
+      width: 14px;
+      height: 14px;
+      border: 1px solid #94a3b8;
+      flex: none;
+    }
+
+    .hint {
+      font-size: 13.5px;
+      color: var(--muted);
+      padding-left: 10px;
+      border-left: 3px solid var(--blue);
+    }
+
+    button.reset-btn {
+      font-family: var(--sans);
+      font-size: 14px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      border-radius: 3px;
+      cursor: pointer;
+    }
+    button.reset-btn:hover {
+      border-color: var(--blue);
+      color: var(--blue);
+    }
+
+    footer {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--rule);
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="sheet">
+    <header>
+      <h1>Spatial Grid — Drag q to Test Cell-AABB Corner Pruning</h1>
+      <p class="subtitle">Same 6-atom pocket (x ∈ [0, 16], y ∈ [0, 12]). Default: q = (6.5, 6.5), r = 2.5 Å, cell edge h = 4.0 Å.</p>
+    </header>
+
+    <section class="workspace">
+      <svg id="stage" viewBox="0 0 640 430" role="img" aria-label="Interactive spatial grid AABB pruning canvas"></svg>
+
+      <aside class="side">
+        <div class="ctrl-box">
+          <div class="slider-row">
+            <label for="slider-r">Query radius r <span class="val" id="val-r">2.5 Å</span></label>
+            <input id="slider-r" type="range" min="1.0" max="5.0" step="0.1" value="2.5" />
+          </div>
+          <div class="slider-row">
+            <label for="slider-h">Cell edge h <span class="val" id="val-h">4.0 Å</span></label>
+            <input id="slider-h" type="range" min="2.0" max="6.0" step="0.5" value="4.0" />
+          </div>
+          <label class="toggle-row">
+            <span>AABB corner clamp</span>
+            <input id="chk-aabb" type="checkbox" checked />
+          </label>
+          <button id="btn-reset" class="reset-btn" type="button">Reset q = (6.5, 6.5), r = 2.5, h = 4.0</button>
+        </div>
+
+        <div class="stats">
+          <div class="stat bad">
+            <span class="lbl">Cells pruned (AABB)</span>
+            <strong id="stat-pruned">3 / 9</strong>
+          </div>
+          <div class="stat good">
+            <span class="lbl">dist² checks vs BruteForce</span>
+            <strong id="stat-dist">3 / 6</strong>
+          </div>
+          <div class="stat">
+            <span class="lbl">Hits within r</span>
+            <strong id="stat-hits">2</strong>
+          </div>
+          <div class="stat">
+            <span class="lbl">Closest pruned corner d²</span>
+            <strong id="stat-corner">12.50</strong>
+          </div>
+        </div>
+
+        <div class="legend">
+          <div class="leg-item"><span class="swatch" style="background:#fdf2f2;border-color:#b43b28"></span>Pruned (d² &gt; r²)</div>
+          <div class="leg-item"><span class="swatch" style="background:#e6f6f1;border-color:#008764"></span>Scanned (non-empty)</div>
+          <div class="leg-item"><span class="swatch" style="background:#fef3e2;border-color:#c26a00"></span>Scanned (empty)</div>
+          <div class="leg-item"><span class="swatch" style="background:#ffffff"></span>Outside box</div>
+        </div>
+
+        <div class="hint" id="hint-text">
+          Drag the blue query dot <strong>q</strong> directly on the grid. Watch corner cells flip between pruned and scanned before any hash lookup happens.
+        </div>
+      </aside>
+    </section>
+
+    <footer>
+      In 3D, a sphere fills only π/6 ≈ 52.4% of its bounding cube — corner clamping skips nearly half the candidate cells before touching memory.
+    </footer>
+  </main>
+
+  <script>
+    const ATOMS = [
+      { id: "A0", x: 8.5, y: 6.5 },
+      { id: "A1", x: 2.0, y: 2.0 },
+      { id: "A2", x: 5.5, y: 6.0 },
+      { id: "A3", x: 14.5, y: 7.5 },
+      { id: "A4", x: 3.0, y: 9.5 },
+      { id: "A5", x: 9.5, y: 5.0 },
+    ];
+    const WORLD_W = 16, WORLD_H = 12;
+    const PAD_L = 40, PAD_T = 20, PLOT_W = 580, PLOT_H = 380;
+
+    let q = { x: 6.5, y: 6.5 };
+    let r = 2.5;
+    let h = 4.0;
+    let useAabb = true;
+    let dragging = false;
+
+    const sx = (x) => PAD_L + (x / WORLD_W) * PLOT_W;
+    const sy = (y) => PAD_T + ((WORLD_H - y) / WORLD_H) * PLOT_H;
+    const rx = (v) => (v / WORLD_W) * PLOT_W;
+    const ry = (v) => (v / WORLD_H) * PLOT_H;
+
+    function clientToWorld(clientX, clientY) {
+      const svg = document.getElementById("stage");
+      const rect = svg.getBoundingClientRect();
+      const vx = ((clientX - rect.left) / rect.width) * 640;
+      const vy = ((clientY - rect.top) / rect.height) * 430;
+      const x = Math.min(WORLD_W - 0.1, Math.max(0.1, ((vx - PAD_L) / PLOT_W) * WORLD_W));
+      const y = Math.min(WORLD_H - 0.1, Math.max(0.1, WORLD_H - ((vy - PAD_T) / PLOT_H) * WORLD_H));
+      return { x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) };
+    }
+
+    function render() {
+      const nx = Math.ceil(WORLD_W / h);
+      const ny = Math.ceil(WORLD_H / h);
+      const qcx = Math.floor(q.x / h);
+      const qcy = Math.floor(q.y / h);
+      const span = Math.ceil(r / h);
+      const r2 = r * r;
+
+      const minCx = Math.max(0, qcx - span);
+      const maxCx = Math.min(nx - 1, qcx + span);
+      const minCy = Math.max(0, qcy - span);
+      const maxCy = Math.min(ny - 1, qcy + span);
+
+      let candidateCells = 0;
+      let prunedCells = 0;
+      let scannedAtoms = 0;
+      let hits = 0;
+      let bestPruned = null;
+
+      let out = "";
+
+      for (let cx = 0; cx < nx; cx++) {
+        for (let cy = 0; cy < ny; cy++) {
+          const x0 = cx * h, y0 = cy * h;
+          const x1 = Math.min(WORLD_W, (cx + 1) * h);
+          const y1 = Math.min(WORLD_H, (cy + 1) * h);
+          const inBox = cx >= minCx && cx <= maxCx && cy >= minCy && cy <= maxCy;
+          const atomsInCell = ATOMS.filter((a) => Math.floor(a.x / h) === cx && Math.floor(a.y / h) === cy);
+
+          let fill = "#ffffff";
+          let pruned = false;
+
+          if (inBox) {
+            candidateCells++;
+            const clx = Math.min(x1, Math.max(x0, q.x));
+            const cly = Math.min(y1, Math.max(y0, q.y));
+            const minD2 = (q.x - clx) ** 2 + (q.y - cly) ** 2;
+
+            if (useAabb && minD2 > r2) {
+              pruned = true;
+              prunedCells++;
+              fill = "#fdf2f2";
+              if (!bestPruned || minD2 < bestPruned.d2) {
+                bestPruned = { cx, cy, clx, cly, d2: minD2 };
+              }
+            } else {
+              scannedAtoms += atomsInCell.length;
+              fill = atomsInCell.length > 0 ? "#e6f6f1" : "#fef3e2";
+            }
+          }
+
+          out += `<rect x="${sx(x0)}" y="${sy(y1)}" width="${sx(x1) - sx(x0)}" height="${sy(y0) - sy(y1)}" fill="${fill}" stroke="#cbd5e1" stroke-width="1"/>`;
+
+          if (pruned) {
+            const mx = sx((x0 + x1) / 2);
+            const my = sy((y0 + y1) / 2);
+            out += `<text x="${mx}" y="${my + 6}" text-anchor="middle" font-size="18" font-weight="700" fill="#b43b28">×</text>`;
+          }
+        }
+      }
+
+      // Candidate bounding box outline
+      const bx0 = minCx * h, by0 = minCy * h;
+      const bx1 = Math.min(WORLD_W, (maxCx + 1) * h);
+      const by1 = Math.min(WORLD_H, (maxCy + 1) * h);
+      out += `<rect x="${sx(bx0)}" y="${sy(by1)}" width="${sx(bx1) - sx(bx0)}" height="${sy(by0) - sy(by1)}" fill="none" stroke="#c26a00" stroke-width="2.2"/>`;
+
+      // Axis ticks
+      for (let x = 0; x <= WORLD_W; x += 4) {
+        out += `<text x="${sx(x)}" y="${sy(0) + 18}" text-anchor="middle" font-family="var(--mono)" font-size="12" fill="#64748b">${x}</text>`;
+      }
+      for (let y = 0; y <= WORLD_H; y += 4) {
+        out += `<text x="${sx(0) - 9}" y="${sy(y) + 4}" text-anchor="end" font-family="var(--mono)" font-size="12" fill="#64748b">${y}</text>`;
+      }
+
+      // Closest pruned corner clamp line
+      let prunedLabel = "";
+      if (bestPruned) {
+        const lx = sx(bestPruned.clx) + (bestPruned.clx <= q.x ? -8 : 8);
+        const ly = sy(bestPruned.cly) + (bestPruned.cly >= q.y ? -10 : 18);
+        const anchor = bestPruned.clx <= q.x ? "end" : "start";
+        out += `<line x1="${sx(q.x)}" y1="${sy(q.y)}" x2="${sx(bestPruned.clx)}" y2="${sy(bestPruned.cly)}" stroke="#b43b28" stroke-width="2.2"/>`;
+        out += `<circle cx="${sx(bestPruned.clx)}" cy="${sy(bestPruned.cly)}" r="5" fill="#b43b28"/>`;
+        prunedLabel = `<text x="${lx}" y="${ly}" text-anchor="${anchor}" font-family="var(--mono)" font-size="12" font-weight="700" fill="#8c2a1b" paint-order="stroke" stroke="#ffffff" stroke-width="3.5">d²=${bestPruned.d2.toFixed(1)}</text>`;
+      }
+
+      // Search circle
+      out += `<ellipse cx="${sx(q.x)}" cy="${sy(q.y)}" rx="${rx(r)}" ry="${ry(r)}" fill="#e8f3fa" fill-opacity="0.38" stroke="#0072b2" stroke-width="2" stroke-dasharray="7 5"/>`;
+      out += prunedLabel;
+
+      // Atoms
+      ATOMS.forEach((a) => {
+        const d2 = (q.x - a.x) ** 2 + (q.y - a.y) ** 2;
+        const isHit = d2 <= r2;
+        if (isHit) hits++;
+        const acx = Math.floor(a.x / h), acy = Math.floor(a.y / h);
+        const inBox = acx >= minCx && acx <= maxCx && acy >= minCy && acy <= maxCy;
+        const x0 = acx * h, y0 = acy * h;
+        const x1 = Math.min(WORLD_W, (acx + 1) * h), y1 = Math.min(WORLD_H, (acy + 1) * h);
+        const clx = Math.min(x1, Math.max(x0, q.x)), cly = Math.min(y1, Math.max(y0, q.y));
+        const cellPruned = inBox && useAabb && (q.x - clx) ** 2 + (q.y - cly) ** 2 > r2;
+
+        const color = isHit ? "#008764" : cellPruned ? "#b43b28" : "#64748b";
+        out += `<circle cx="${sx(a.x)}" cy="${sy(a.y)}" r="7.5" fill="${color}" stroke="#ffffff" stroke-width="1.8"/>`;
+        out += `<text x="${sx(a.x)}" y="${sy(a.y) - 12}" text-anchor="middle" font-family="var(--mono)" font-size="13" font-weight="700" fill="${color}">${a.id}</text>`;
+      });
+
+      // Draggable query dot q
+      out += `<circle cx="${sx(q.x)}" cy="${sy(q.y)}" r="9" fill="#0072b2" stroke="#ffffff" stroke-width="2.2"/>`;
+      out += `<text x="${sx(q.x)}" y="${sy(q.y) - 14}" text-anchor="middle" font-family="var(--mono)" font-size="14" font-weight="700" fill="#004c78">q (${q.x.toFixed(1)}, ${q.y.toFixed(1)})</text>`;
+
+      document.getElementById("stage").innerHTML = out;
+      document.getElementById("val-r").textContent = `${r.toFixed(1)} Å`;
+      document.getElementById("val-h").textContent = `${h.toFixed(1)} Å`;
+      document.getElementById("stat-pruned").textContent = `${prunedCells} / ${candidateCells}`;
+      document.getElementById("stat-dist").textContent = `${scannedAtoms} / ${ATOMS.length}`;
+      document.getElementById("stat-hits").textContent = `${hits}`;
+      document.getElementById("stat-corner").textContent = bestPruned ? bestPruned.d2.toFixed(2) : "—";
+    }
+
+    const stage = document.getElementById("stage");
+    stage.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      stage.setPointerCapture(e.pointerId);
+      q = clientToWorld(e.clientX, e.clientY);
+      render();
+    });
+    stage.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      q = clientToWorld(e.clientX, e.clientY);
+      render();
+    });
+    stage.addEventListener("pointerup", () => { dragging = false; });
+
+    document.getElementById("slider-r").addEventListener("input", (e) => { r = parseFloat(e.target.value); render(); });
+    document.getElementById("slider-h").addEventListener("input", (e) => { h = parseFloat(e.target.value); render(); });
+    document.getElementById("chk-aabb").addEventListener("change", (e) => { useAabb = e.target.checked; render(); });
+    document.getElementById("btn-reset").addEventListener("click", () => {
+      q = { x: 6.5, y: 6.5 }; r = 2.5; h = 4.0; useAabb = true;
+      document.getElementById("slider-r").value = "2.5";
+      document.getElementById("slider-h").value = "4.0";
+      document.getElementById("chk-aabb").checked = true;
+      render();
+    });
+
+    const PARAMS = new URLSearchParams(location.search);
+    if (PARAMS.has("embed")) {
+      document.body.classList.add("embed-mode");
+      if (PARAMS.get("bg") === "alabaster") document.body.classList.add("embed-alabaster");
+    }
+
+    render();
+  </script>
+</body>
+</html>
