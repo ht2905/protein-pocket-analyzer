@@ -1,0 +1,1522 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<script src="presentation_files/libs/clipboard/clipboard.min.js"></script>
+<script src="presentation_files/libs/quarto-html/tabby.min.js"></script>
+<script src="presentation_files/libs/quarto-html/popper.min.js"></script>
+<script src="presentation_files/libs/quarto-html/tippy.umd.min.js"></script>
+<link href="presentation_files/libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="presentation_files/libs/quarto-html/light-border.css" rel="stylesheet">
+<link href="presentation_files/libs/quarto-html/quarto-syntax-highlighting-1ade7394336d1331d49f32fb095297b4.css" rel="stylesheet" id="quarto-text-highlighting-styles"><meta charset="utf-8">
+  <meta name="generator" content="quarto-1.11.10">
+
+  <meta name="author" content="Trần Quốc Hoàng (BTBTWE24036)">
+  <meta name="author" content="Nguyễn Phước Lộc (ITCSIU24051)">
+  <meta name="dcterms.date" content="2026-12-24">
+  <title>Protein pocket geometry as 3D proximity search</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="presentation_files/libs/revealjs/dist/reset.css">
+  <link rel="stylesheet" href="presentation_files/libs/revealjs/dist/reveal.css">
+  <style>
+    /* Default styles provided by pandoc.
+    ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+    */
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: 1.5em;}
+    div.column{flex: auto;}
+    @media screen {
+    div.columns{gap: min(4vw, 1.5em);}
+    div.column{overflow-x: auto;}
+    }
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    ul.task-list{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+      }
+    pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+    div.sourceCode
+      { color: #24292e;  }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span { color: #24292e; } /* Normal */
+    code span.al { color: #ff5555; font-weight: bold; } /* Alert */
+    code span.an { color: #6a737d; } /* Annotation */
+    code span.at { color: #d73a49; } /* Attribute */
+    code span.bn { color: #005cc5; } /* BaseN */
+    code span.bu { color: #d73a49; } /* BuiltIn */
+    code span.cf { color: #d73a49; } /* ControlFlow */
+    code span.ch { color: #032f62; } /* Char */
+    code span.cn { color: #005cc5; } /* Constant */
+    code span.co { color: #6a737d; } /* Comment */
+    code span.cv { color: #6a737d; } /* CommentVar */
+    code span.do { color: #6a737d; } /* Documentation */
+    code span.dt { color: #d73a49; } /* DataType */
+    code span.dv { color: #005cc5; } /* DecVal */
+    code span.er { color: #ff5555; text-decoration: underline; } /* Error */
+    code span.ex { color: #d73a49; font-weight: bold; } /* Extension */
+    code span.fl { color: #005cc5; } /* Float */
+    code span.fu { color: #6f42c1; } /* Function */
+    code span.im { color: #032f62; } /* Import */
+    code span.in { color: #6a737d; } /* Information */
+    code span.kw { color: #d73a49; } /* Keyword */
+    code span.op { color: #24292e; } /* Operator */
+    code span.ot { color: #6f42c1; } /* Other */
+    code span.pp { color: #d73a49; } /* Preprocessor */
+    code span.re { color: #6a737d; } /* RegionMarker */
+    code span.sc { color: #005cc5; } /* SpecialChar */
+    code span.ss { color: #032f62; } /* SpecialString */
+    code span.st { color: #032f62; } /* String */
+    code span.va { color: #e36209; } /* Variable */
+    code span.vs { color: #032f62; } /* VerbatimString */
+    code span.wa { color: #ff5555; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="presentation_files/libs/revealjs/dist/theme/quarto-9ddad0e65713ba412ed5e35c155a79cb.css">
+  <link href="presentation_files/libs/revealjs/plugin/quarto-line-highlight/line-highlight.css" rel="stylesheet">
+  <link href="presentation_files/libs/revealjs/plugin/reveal-menu/menu.css" rel="stylesheet">
+  <link href="presentation_files/libs/revealjs/plugin/reveal-menu/quarto-menu.css" rel="stylesheet">
+  <link href="presentation_files/libs/revealjs/plugin/quarto-support/footer.css" rel="stylesheet">
+  <style type="text/css">
+    .reveal div.sourceCode {
+      margin: 0;
+      overflow: auto;
+    }
+    .reveal div.hanging-indent {
+      margin-left: 1em;
+      text-indent: -1em;
+    }
+    .reveal .slide:not(.center) {
+      height: 100%;
+    }
+    .reveal .slide.scrollable {
+      overflow-y: auto;
+    }
+    .reveal .footnotes {
+      height: 100%;
+      overflow-y: auto;
+    }
+    .reveal .slide .absolute {
+      position: absolute;
+      display: block;
+    }
+    .reveal .footnotes ol {
+      counter-reset: ol;
+      list-style-type: none; 
+      margin-left: 0;
+    }
+    .reveal .footnotes ol li:before {
+      counter-increment: ol;
+      content: counter(ol) ". "; 
+    }
+    .reveal .footnotes ol li > p:first-child {
+      display: inline-block;
+    }
+    .reveal .slide ul,
+    .reveal .slide ol {
+      margin-bottom: 0.5em;
+    }
+    .reveal .slide ul li,
+    .reveal .slide ol li {
+      margin-top: 0.4em;
+      margin-bottom: 0.2em;
+    }
+    .reveal .slide ul[role="tablist"] li {
+      margin-bottom: 0;
+    }
+    .reveal .slide ul li > *:first-child,
+    .reveal .slide ol li > *:first-child {
+      margin-block-start: 0;
+    }
+    .reveal .slide ul li > *:last-child,
+    .reveal .slide ol li > *:last-child {
+      margin-block-end: 0;
+    }
+    .reveal .slide .columns:nth-child(3) {
+      margin-block-start: 0.8em;
+    }
+    .reveal blockquote {
+      box-shadow: none;
+    }
+    .reveal .tippy-content>* {
+      margin-top: 0.2em;
+      margin-bottom: 0.7em;
+    }
+    .reveal .tippy-content>*:last-child {
+      margin-bottom: 0.2em;
+    }
+    .reveal .slide > img.stretch.quarto-figure-center,
+    .reveal .slide > img.r-stretch.quarto-figure-center {
+      display: block;
+      margin-left: auto;
+      margin-right: auto; 
+    }
+    .reveal .slide > img.stretch.quarto-figure-left,
+    .reveal .slide > img.r-stretch.quarto-figure-left  {
+      display: block;
+      margin-left: 0;
+      margin-right: auto; 
+    }
+    .reveal .slide > img.stretch.quarto-figure-right,
+    .reveal .slide > img.r-stretch.quarto-figure-right  {
+      display: block;
+      margin-left: auto;
+      margin-right: 0; 
+    }
+  </style>
+</head>
+<body class="quarto-light">
+  <div class="reveal">
+    <div class="slides">
+
+<section id="title-slide" data-background-image="figures/fig-00_1hsg-pocket.png" data-background-position="95% 42%" data-background-repeat="no-repeat" data-background-size="42% auto" class="quarto-title-block center">
+  <h1 class="title">Protein pocket geometry as 3D proximity search</h1>
+  <p class="subtitle">Comparing UniformGrid, HashGrid, KD-Tree, and DynamicKdTree on real atom coordinates</p>
+
+<div class="quarto-title-authors">
+<div class="quarto-title-author">
+<div class="quarto-title-author-name">
+Trần Quốc Hoàng (BTBTWE24036)
+</div>
+</div>
+<div class="quarto-title-author">
+<div class="quarto-title-author-name">
+Nguyễn Phước Lộc (ITCSIU24051)
+</div>
+</div>
+</div>
+
+  <p class="date">2026-12-24</p>
+</section>
+<section id="think-of-a-protein-pocket-as-a-3d-point-cloud-search" class="slide level2">
+<h2>Think of a protein pocket as a 3D point-cloud search</h2>
+<div class="eyebrow-row">
+<p><span><span class="crumb-active">1. Context</span> · 2. Grids · 3. Trees · 4. Results · 5. Demo</span></p>
+</div>
+<div class="columns">
+<div class="column" style="width:54%;">
+<ul>
+<li>A protein file (<code>PDB</code>/<code>mmCIF</code>) is a list of 3D points <code>(x, y, z)</code>, one per atom, measured in Ångströms (1 Å = 0.1 nm).</li>
+<li>A <strong>binding pocket</strong> is a cavity on the protein’s surface where a small drug molecule (<code>MK1</code>) fits.</li>
+<li>Finding which protein atoms touch or bump into the drug is a <strong>4 Å radius search</strong>. The same point cloud supports closest-atom (<em>k</em>-NN) and connected-cluster queries (contact graph + Union-Find).</li>
+</ul>
+</div><div class="column" style="width:46%;">
+<div class="quarto-figure quarto-figure-center">
+<figure>
+<p><img data-src="figures/fig-00_1hsg-pocket.png"></p>
+<figcaption>HIV-1 protease (<code>1HSG</code>) with bound ligand <code>MK1</code> (vermilion) and its 4 Å pocket shell (teal).</figcaption>
+</figure>
+</div>
+</div></div>
+<aside class="notes">
+<p>You do not need a biology background for this talk. In software terms, a protein structure file is just a list of 3D coordinates, one point per atom, measured in Ångströms (0.1 nanometers). The cavity on the right is a binding pocket on HIV-1 protease (1HSG), holding a small drug molecule called MK1 in red. When scientists ask which atoms touch that drug, they are asking for every 3D point within 4 Å of it. That turns the biology into three classic DSA problems: radius search, k-nearest neighbors, and a contact graph grouped with Union-Find.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="one-question-an-83-gap" class="slide level2 hook-slide">
+<h2>One question, an 83× gap</h2>
+<p><span class="hook-lead">On hemoglobin (<code>4HHB</code>, 4,558 atoms), finding every 4 Å contact takes:</span></p>
+<div class="hook-compare">
+<div class="hook-stat before">
+<p><span class="hook-number">20.8M</span> <span class="hook-caption"><code>dist²</code> checks · <code>BruteForce</code> (22.0 ms)</span></p>
+</div>
+<p><span class="hook-arrow fragment">→</span></p>
+<div class="hook-stat after fragment">
+<p><span class="hook-number">251k</span> <span class="hook-caption"><code>dist²</code> checks · <code>UniformGrid</code> (3.2 ms)</span></p>
+</div>
+</div>
+<p><span class="hook-punchline fragment">Same 27,664 contact edges, 83× fewer distance checks.</span></p>
+<aside class="notes">
+<p>On real hemoglobin (4HHB, 4,558 atoms), checking every pair within 4 Å takes 20.8 million distance checks by brute force (22.0 ms). With UniformGrid, it takes 251k checks (3.2 ms) and returns the exact same 27,664 contact edges. That gap is the reason we built and benchmarked five spatial indices.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="every-pocket-question-reduces-to-three-3d-neighbor-queries" class="slide level2">
+<h2>Every pocket question reduces to three 3D neighbor queries</h2>
+<div class="eyebrow-row">
+<p><span><span class="crumb-active">1. Context</span> · 2. Grids · 3. Trees · 4. Results · 5. Demo</span></p>
+</div>
+
+<img data-src="figures/fig-01_pipeline.svg" class="quarto-figure quarto-figure-center r-stretch"><ul>
+<li class="fragment"><strong>Shared contract:</strong> Five Rust indices implement exact <code>radius_query</code> and match <code>BruteForce</code> on every benchmark query.</li>
+<li class="fragment"><strong>Two metrics:</strong> Count <code>dist²</code> evaluations (hardware-independent) alongside warm-cache wall-clock latency.</li>
+<li class="fragment"><strong>Real scale:</strong> Four structures from <code>1HSG</code> (1,559 atoms) to ribosome <code>4V5D</code> (296,042 atoms).</li>
+</ul>
+<aside class="notes">
+<p>All five indices live behind one Rust trait, SpatialIndex, so comparisons stay fair. We parse real PDB and mmCIF coordinates into a flat 3D point cloud, then run radius queries, exact k-NN, and a 4 Å contact graph grouped with Union-Find. Every query compares squared distances to avoid square roots, and every run verifies exact output parity against BruteForce.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="where-dynamic-insert-and-delete-actually-apply-on-3d-atoms" class="slide level2">
+<h2>Where dynamic insert and delete actually apply on 3D atoms</h2>
+<div class="eyebrow-row">
+<p><span><span class="crumb-active">1. Context</span> · 2. Grids · 3. Trees · 4. Results · 5. Demo</span></p>
+</div>
+<table class="caption-top">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Use case</th>
+<th style="text-align: left;">What happens to the 3D points</th>
+<th style="text-align: left;">Best fit</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><strong>Ligand / fragment placement &amp; clash checking</strong> <em>(primary)</em></td>
+<td style="text-align: left;">Insert candidate atoms into a fixed pocket, call <code>radius_query</code> for steric clashes or contacts, and delete if rejected.</td>
+<td style="text-align: left;"><code>HashGrid</code> / <code>DynamicKdTree</code></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Local side-chain edits &amp; solvent toggling</strong> <em>(secondary)</em></td>
+<td style="text-align: left;">Replace one residue’s side chain (e.g., alanine scanning) or toggle waters/ions on a mostly fixed scaffold.</td>
+<td style="text-align: left;"><code>DynamicKdTree</code> / <code>HashGrid</code></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>Frozen PDB reads &amp; full MD</strong> <em>(caveat)</em></td>
+<td style="text-align: left;">A single frozen PDB needs zero edits; in full MD where almost every atom moves per step, engines rebuild cell lists instead of using tombstones.</td>
+<td style="text-align: left;"><code>UniformGrid</code> / cell-list rebuild</td>
+</tr>
+</tbody>
+</table>
+<div class="slide-note">
+<p>Dynamic indices make sense when a small subset of atoms changes inside a mostly fixed pocket. For one-shot reads of a static PDB, static <code>UniformGrid</code> wins.</p>
+</div>
+<aside class="notes">
+<p>A fair question is why we bothered implementing insert and delete if a PDB file is static. For a single frozen file read once, you do not need them: UniformGrid is faster. Dynamic edits matter when the protein scaffold stays mostly fixed and only a few atoms change. The clearest example is ligand or fragment placement: insert candidate atoms into a pocket, run a radius query to check for overlaps (steric clashes) or contacts, and delete them if the pose fails. Small local edits like swapping one side chain (alanine scanning) or toggling water and ion atoms work the same way. In full molecular dynamics, where nearly every atom moves on every time step, simulation engines usually rebuild a cell list instead of maintaining tombstones in a DynamicKdTree.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="steric-exclusion-bounds-real-protein-density-not-synthetic-clouds" class="slide level2">
+<h2>Steric exclusion bounds real protein density, not synthetic clouds</h2>
+<div class="eyebrow-row">
+<p><span><span class="crumb-active">1. Context</span> · 2. Grids · 3. Trees · 4. Results · 5. Demo</span></p>
+</div>
+
+<img data-src="figures/fig-02_distributions.svg" class="r-stretch quarto-figure-center"><p class="caption">2D projections comparing HIV-1 protease (1HSG) with synthetic clustered and elongated needle clouds.</p><div class="slide-note">
+<p>Atoms behave like hard spheres that cannot overlap (<strong>steric exclusion</strong>), so a fixed 4 Å cube holds a bounded number of atoms regardless of protein size. Synthetic clouds from <code>src/datagen.rs</code> (Gaussian blobs and 100:1:1 rods) test skewed cases that globular proteins hide. <code>1HSG</code> plot shows 1,514 <code>ATOM</code> records (1,559 parsed incl.&nbsp;45 non-water <code>HETATM</code>; 127 <code>HOH</code> waters excluded).</p>
+</div>
+<aside class="notes">
+<p>Real proteins differ from arbitrary point clouds because of steric exclusion: atoms cannot sit on top of each other. That keeps local density roughly constant even as a protein grows 190× larger. To test where each index breaks, we also generate two synthetic stress tests from src/datagen.rs: tight Gaussian clusters and a 100-to-1 elongated rod.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="bruteforce-scans-every-atom-to-act-as-our-exact-oracle" class="slide level2">
+<h2>BruteForce scans every atom to act as our exact oracle</h2>
+<div class="eyebrow-row">
+<p><span><span class="crumb-active">1. Context</span> · 2. Grids · 3. Trees · 4. Results · 5. Demo</span></p>
+<p><span class="scorecard">6-atom pocket: 6 checks</span></p>
+</div>
+<div class="algo-explain">
+<p><strong>Idea:</strong> Scan <code>i = 0 .. n−1</code>; zero preprocessing.</p>
+<p><strong>How:</strong> Compare <code>dist² ≤ r²</code> (<code>within</code>), no square roots.</p>
+<p><strong>Cost:</strong> Always <strong>O(n)</strong> per query.</p>
+</div>
+<iframe class="widget-frame compact" src="widgets/brute_force.html?embed=1&amp;bg=alabaster" title="Interactive BruteForce Linear Scan Stepper" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p>Exact parity oracle for all indices (<code>j</code> / <code>k</code> to step). Next: skip atoms far away using a 3D grid.</p>
+</div>
+<aside class="notes">
+<p>BruteForce is our baseline and correctness oracle. It takes zero extra index memory and checks every atom in ascending index order, so the output is already sorted. Step through all 6 atoms on our shared toy pocket (q = 6.5, 6.5, r = 2.5 Å): it pays 6 checks to find just 2 hits, A0 and A2.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="drag-q-to-see-aabb-corner-clamping-skip-48-of-the-bounding-cube" class="slide level2">
+<h2>Drag q to see AABB corner clamping skip 48% of the bounding cube</h2>
+<div class="eyebrow-row">
+<p><span>1. Context · <span class="crumb-active">2. Grids</span> · 3. Trees · 4. Results · 5. Demo</span></p>
+<p><span class="scorecard">6-atom pocket: 6 → 3 checks</span></p>
+</div>
+<div class="why-next">
+<p><strong>What breaks <code>BruteForce</code>:</strong> It scans every atom, even far across the protein.</p>
+</div>
+<div class="algo-explain">
+<p><strong>Idea:</strong> Cubes of edge <code>s ≈ r</code>; prune cells farther than <code>r</code>.</p>
+<p><strong>How:</strong> Clamp <code>[q − r, q + r]³</code>; drop slabs once <code>gap² &gt; r²</code>.</p>
+<p><strong>Cost:</strong> <strong>O(1 + k log k)</strong> expected; <strong>O(n)</strong> worst.</p>
+</div>
+<iframe class="widget-frame compact" src="widgets/grid_aabb.html?embed=1&amp;bg=alabaster" title="Interactive Spatial Grid AABB Pruning Playground" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p>Sphere covers <code>π/6 ≈ 52.4%</code> of its bounding cube in 3D (<code>q = (6.5, 6.5)</code>, <code>r = 2.5 Å</code>, <code>h = 4.0 Å</code>). Same pocket drops from 6 checks to 3.</p>
+</div>
+<aside class="notes">
+<p>BruteForce wastes time scanning atoms far across the protein. UniformGrid cuts space into cubes of edge r and only inspects cells overlapping the query sphere. Drag the blue dot q or adjust r and h. At default q = (6.5, 6.5), r = 2.5 Å, h = 4.0 Å, the red line highlights corner (4, 8) of cell (0, 2): d² = 8.50 &gt; 6.25, so that cell is pruned before any lookup. Toggle “AABB corner clamp” off to see the wasted checks return.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="two-linear-passes-pack-grid-cells-into-one-contiguous-csr-array" class="slide level2">
+<h2>Two linear passes pack grid cells into one contiguous CSR array</h2>
+<div class="eyebrow-row">
+<p><span>1. Context · <span class="crumb-active">2. Grids</span> · 3. Trees · 4. Results · 5. Demo</span></p>
+</div>
+<div class="algo-explain">
+<p><strong>Idea:</strong> Two flat arrays: <code>atom_ids[]</code> and <code>cell_start[]</code>.</p>
+<p><strong>How:</strong> Pass 1 counts + prefix sum; Pass 2 scatters IDs.</p>
+<p><strong>Cost:</strong> <strong>O(n + C)</strong> build; always <code>floor()</code> negatives.</p>
+</div>
+<iframe class="widget-frame compact" src="widgets/grid_csr.html?embed=1&amp;bg=alabaster" title="Interactive UniformGrid CSR Two-Pass Counting Sort" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p><code>GRID-BUILD</code> on 6 atoms (<code>h = 4.0 Å</code>). <code>A0</code> and <code>A5</code> land adjacent in <code>atom_ids[2..4]</code>.</p>
+</div>
+<aside class="notes">
+<p>A naive grid gives every cell its own heap-allocated Vec. On the 4V5D ribosome, that scatters tens of thousands of tiny buffers in memory. Our CSR build packs everything into two flat arrays in two linear passes: pass one counts atoms per cell and runs a prefix sum into cell_start; pass two scatters each atom into atom_ids. A0 and A5 start far apart in the input array but end up adjacent in cell (2, 1). Always use floor(), never raw <code>as i32</code>, on negative PDB coordinates.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="hashgrid-supports-unbounded-coordinates-and-o1-edits" class="slide level2">
+<h2>HashGrid supports unbounded coordinates and O(1) edits</h2>
+<div class="eyebrow-row">
+<p><span>1. Context · <span class="crumb-active">2. Grids</span> · 3. Trees · 4. Results · 5. Demo</span></p>
+</div>
+<div class="why-next">
+<p><strong>What breaks <code>UniformGrid</code>:</strong> Moving atoms or coordinates outside the box force a full rebuild.</p>
+</div>
+<div class="algo-explain">
+<p><strong>Idea:</strong> <code>HashMap&lt;(ix, iy, iz), Vec&lt;u32&gt;&gt;</code> of occupied cells only.</p>
+<p><strong>How:</strong> LIFO <code>free[]</code> recycles IDs; <code>swap_remove</code> inside buckets.</p>
+<p><strong>Cost:</strong> <strong>O(1)</strong> insert, <strong>O(cell pop)</strong> remove, zero rebuilds.</p>
+</div>
+<iframe class="widget-frame compact" src="widgets/hashgrid.html?embed=1&amp;bg=alabaster" title="Interactive HashGrid Playground" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p><strong>Why dynamic edits?</strong> Placing/removing a ligand fragment to check clashes, toggling waters/ions, or local side-chain edits (not full frozen PDB reads). Click empty space to <strong>insert</strong>; click an atom to <strong>remove</strong>.</p>
+</div>
+<aside class="notes">
+<p>For a single frozen PDB read once, UniformGrid is enough. Dynamic insert and delete make sense when a small subset of atoms changes inside a fixed pocket: placing a ligand fragment atom by atom to check steric clashes and pulling it back out if it collides, toggling waters or ions, or editing one residue’s side chain. HashGrid hashes only occupied cells, so edits stay local with zero rebuilds. The trade-off is hashing overhead during queries.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="from-flat-grids-to-hierarchical-trees" class="slide level2 section-slide">
+<h2>From flat grids to hierarchical trees</h2>
+<p><span class="eyebrow">Trees</span></p>
+<p>Grids use fixed-size cubes, which waste work on empty space and elongated clouds. Trees partition space by point medians instead.</p>
+</section>
+<section id="a-flat-node-arena-eliminates-pointer-chasing-in-kd-trees" class="slide level2">
+<h2>A flat node arena eliminates pointer chasing in KD-trees</h2>
+<div class="eyebrow-row">
+<p><span>1. Context · 2. Grids · <span class="crumb-active">3. Trees</span> · 4. Results · 5. Demo</span></p>
+</div>
+<div class="why-next">
+<p><strong>What breaks grids:</strong> Fixed cubes waste work on empty space and elongated shapes.</p>
+</div>
+<div class="algo-explain">
+<p><strong>Idea:</strong> One contiguous <code>Vec&lt;KdNode&gt;</code> arena with integer indices.</p>
+<p><strong>How:</strong> Quickselect medians; leaf bucket <code>B = 16</code>.</p>
+<p><strong>Cost:</strong> <strong>O(n log n)</strong> build, <strong>O(n)</strong> space.</p>
+</div>
+<iframe class="widget-frame compact" src="widgets/kdtree_build.html?embed=1&amp;bg=alabaster" title="Interactive 3D KD-Tree Build: LongestSpread vs Cyclic (x, y, z)" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p>Drag to rotate in 3D or snap to <strong>XY / XZ / YZ</strong>; toggle <strong>LongestSpread</strong> vs.&nbsp;<strong>Cyclic (x, y, z)</strong> (<code>j</code> / <code>k</code> to step).</p>
+</div>
+<aside class="notes">
+<p>Instead of heap-allocating boxed tree nodes with pointers, we store the whole balanced KD-tree in one contiguous vector. Internal nodes record their split axis (x, y, or z), split value, and integer indices for left and right children. Drag the 3D box to inspect depth and flip between LongestSpread and Cyclic (x, y, z) on the 24×4×4 elongated needle: Cyclic cuts x once and then slices lengthwise along narrow y and z, creating long skinny pencils that query spheres slice right across.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="longestspread-cuts-dist²-checks-3.3-on-100k-needle" class="slide level2">
+<h2>LongestSpread cuts dist² checks 3.3× on 100k needle</h2>
+<div class="eyebrow-row">
+<p><span>1. Context · 2. Grids · <span class="crumb-active">3. Trees</span> · 4. Results · 5. Demo</span></p>
+</div>
+
+<img data-src="figures/fig-06_ablation-needle.svg" class="r-stretch quarto-figure-center"><p class="caption">Cyclic vs.&nbsp;LongestSpread on synthetic needle (n = 100,000, r = 4 Å, leaf B = 16; full <code>--release</code> suite).</p><div class="slide-note">
+<p>Source: <code>results/kdtree_sweep.csv</code> (<code>--release</code>, 200 queries). <code>LongestSpread</code>: <strong>163.3</strong> <code>dist²</code> calls, <strong>45.5</strong> nodes, <strong>0.76 µs</strong> vs.&nbsp;<code>Cyclic</code>: <strong>531.1</strong> calls, <strong>161.0</strong> nodes, <strong>2.79 µs</strong> (<strong>3.7×</strong> faster).</p>
+</div>
+<aside class="notes">
+<p>A textbook cyclic KD-tree alternates x, y, and z blindly. On a 100-to-1 rod with 100,000 points, cutting the narrow axes produces thin strips that intersect query spheres constantly. LongestSpread picks the widest axis first. At leaf size B = 16, it drops distance checks from 531 to 163 per query (3.3× less work), nodes from 161 to 46 (3.5× fewer), and median latency from 2.79 µs to 0.76 µs (3.7× faster).</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="why-a-max-heap-finds-the-k-closest-atoms" class="slide level2">
+<h2>Why a Max-Heap finds the <em>k</em> closest atoms</h2>
+<div class="eyebrow-row">
+<p><span>1. Context · 2. Grids · <span class="crumb-active">3. Trees</span> · 4. Results · 5. Demo</span></p>
+<p><span class="scorecard">6-atom pocket: 6 → 4 checks</span></p>
+</div>
+
+<img data-src="figures/fig-07_knn-max-heap-simple.svg" class="quarto-figure quarto-figure-center r-stretch" style="width:100.0%"><div class="slide-note">
+<p>Think of a <strong>2-spot scoreboard</strong> (<code>k = 2</code>): only the <strong>worst</strong> atom in the list decides whether a new branch can beat it. Distances shown in Å (<code>2D</code> <code>(x, y)</code> slice); code compares squared distances (<code>dist²</code>) to skip <code>sqrt()</code>.</p>
+</div>
+<aside class="notes">
+<p>This sounds backwards at first, so think of a 2-spot scoreboard. To find the 2 closest atoms, we do not need to know who is #1 closest — we need to know who is #2, the worst atom still on our list. A Max-Heap keeps that worst distance on top in O(1), and that distance is the radius of our search bubble. Step 1: A2 (1.1 Å) and A4 (4.6 Å) fill the list, so A4 sets a wide 4.6 Å bubble. Step 2: A0 arrives at 2.0 Å, kicks out A4, and the bubble shrinks more than half. Step 3: the dividing wall on the right is 3.0 Å away, outside our 2.0 Å bubble, so we skip that entire branch and finish in 4 checks instead of 6. A Min-Heap puts the closest atom on top, which cannot tell us whether a new atom beats #2.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="tombstones-and-a-pending-buffer-keep-uncompacted-edits-o1" class="slide level2">
+<h2>Tombstones and a pending buffer keep uncompacted edits O(1)</h2>
+<div class="eyebrow-row">
+<p><span>1. Context · 2. Grids · <span class="crumb-active">3. Trees</span> · 4. Results · 5. Demo</span></p>
+</div>
+<div class="why-next">
+<p><strong>What breaks static <code>KdTree</code>:</strong> One edit rebuilds the entire arena.</p>
+</div>
+<div class="algo-explain">
+<p><strong>Idea:</strong> Append inserts to <code>pending[]</code>; flag deletes as tombstones.</p>
+<p><strong>How:</strong> Queries filter tombstones and scan <code>pending[]</code> linearly.</p>
+<p><strong>Cost:</strong> Rebuild at <code>max(√live, 64)</code> / <code>25%</code> (<code>O(√n log n)</code> / <code>O(log n)</code> amort.).</p>
+</div>
+<iframe class="widget-frame compact" src="widgets/dynamic_kdtree.html?embed=1&amp;bg=alabaster" title="Interactive DynamicKdTree Lifecycle Playground" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p>Scaled thresholds (<code>pending ≥ 4</code>, <code>tombstones ≥ 25%</code>) trigger compaction live. Fits occasional local edits (e.g., fragment placement or alanine scanning) on a mostly fixed scaffold.</p>
+</div>
+<aside class="notes">
+<p>A static KD-tree must rebuild from scratch after any edit. DynamicKdTree buffers new inserts in pending[] and marks deletes with tombstones in O(1), which suits occasional local edits like testing a chemical fragment inside a pocket or mutating one side chain to alanine while the rest of the protein stays fixed. Once pending hits max(sqrt(live), 64) or tombstones hit max(25%, 64) of the static tree, it compacts into a fresh balanced tree. Click Insert four times or tombstone two atoms to watch compaction fire.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="contact-graph-union-find-merges-molecular-clusters-in-oαn" class="slide level2">
+<h2>Contact graph + Union-Find merges molecular clusters in O(α(n))</h2>
+<div class="eyebrow-row">
+<p><span>1. Context · 2. Grids · <span class="crumb-active">3. Trees</span> · 4. Results · 5. Demo</span></p>
+</div>
+<div class="algo-explain">
+<p><strong>Idea:</strong> Radius query per atom (<code>dist² ≤ r²</code>), then merge with DSU.</p>
+<p><strong>How:</strong> Path compression + union by rank; skip existing cycles.</p>
+<p><strong>Cost:</strong> <strong>O(α(n))</strong> amort. per edge; index avoids <strong>O(n²)</strong> pairs.</p>
+</div>
+<iframe class="widget-frame compact" src="widgets/contact_graph.html?embed=1&amp;bg=alabaster" title="Interactive Contact Graph and Union-Find Stepper" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p>Try <code>r = 4.5 Å</code> to watch cycle <code>(A2, A5)</code> get ignored (<code>j</code> / <code>k</code> to step).</p>
+</div>
+<aside class="notes">
+<p>Once radius queries are fast, building the all-pairs contact graph is straightforward. Each edge connects two atoms within cutoff r, and Union-Find tracks connected components in effectively constant amortized time per edge using path compression and union by rank. Switch to r = 4.5 Å to watch a cycle form between A0, A2, and A5; DSU sees they already share a root and skips the redundant merge.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="uniformgrid-stays-flat-across-a-190-jump-in-protein-size" class="slide level2 ladder-slide">
+<h2>UniformGrid stays flat across a 190× jump in protein size</h2>
+<div class="eyebrow-row">
+<p><span>1. Context · 2. Grids · 3. Trees · <span class="crumb-active">4. Results</span> · 5. Demo</span></p>
+</div>
+<div class="protein-ladder">
+<div class="ladder-item s1">
+<p><img data-src="figures/fig-09_ladder-1hsg.png" alt="1HSG HIV-1 protease"> <span class="ladder-label"><strong>1HSG</strong> · 1.6k atoms</span></p>
+</div>
+<div class="ladder-item s2">
+<p><img data-src="figures/fig-09_ladder-4hhb.png" alt="4HHB hemoglobin tetramer"> <span class="ladder-label"><strong>4HHB</strong> · 4.6k atoms</span></p>
+</div>
+<div class="ladder-item s3">
+<p><img data-src="figures/fig-09_ladder-1aon.png" alt="1AON GroEL-GroES cage"> <span class="ladder-label"><strong>1AON</strong> · 58.9k atoms</span></p>
+</div>
+<div class="ladder-item s4">
+<p><img data-src="figures/fig-09_ladder-4v5d.png" alt="4V5D 70S ribosome"> <span class="ladder-label"><strong>4V5D</strong> · 296k atoms</span></p>
+</div>
+</div>
+<div class="quarto-figure quarto-figure-center">
+<figure>
+<p><img data-src="figures/fig-09_real-scaling.svg"></p>
+<figcaption>Full <code>--release</code> real-protein ladder (<code>1HSG</code>, <code>4HHB</code>, <code>1AON</code>, <code>4V5D</code>) at <code>r = 4 Å</code> (<code>results/real.csv</code>). Thumbnails rendered in PyMOL, not to linear scale.</figcaption>
+</figure>
+</div>
+<div class="slide-note">
+<p>On ribosome <code>4V5D</code> (296,042 atoms, <code>r = 4 Å</code>): <code>UniformGrid</code> runs <strong>32.6</strong> <code>dist²</code> calls (<strong>0.31 µs</strong>/query, <strong>1,072×</strong> faster) vs.&nbsp;<code>BruteForce</code> (<strong>296,042</strong> calls, <strong>330.2 µs</strong>). Built in <strong>8.6 ms</strong>.</p>
+</div>
+<aside class="notes">
+<p>From HIV-1 protease (1HSG, 1,559 atoms) to the 70S ribosome (4V5D, 296,042 atoms) is a 190× jump in size. BruteForce climbs straight to 330 microseconds per query. UniformGrid stays essentially flat (35.6, 42.3, 35.1, 32.6 distance checks; 0.26 to 0.31 microseconds per query) because steric exclusion keeps local atom density constant.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="spatial-indexing-cuts-4hhb-contact-graph-work-by-83" class="slide level2 tight-kpi-chart">
+<h2>Spatial indexing cuts 4HHB contact-graph work by 83×</h2>
+<div class="eyebrow-row">
+<p><span>1. Context · 2. Grids · 3. Trees · <span class="crumb-active">4. Results</span> · 5. Demo</span></p>
+</div>
+<div class="kpi-strip">
+<div class="kpi fragment">
+<p><span class="kpi-value">20.8M → 251k</span> <span class="kpi-label">Total <code>dist²</code> calls on <code>4HHB</code> (<code>r = 4 Å</code>)</span></p>
+</div>
+<div class="kpi fragment">
+<p><span class="kpi-value">22.0 → 3.2 ms</span> <span class="kpi-label">Wall-clock query time (<code>UniformGrid</code>, 6.8× faster)</span></p>
+</div>
+<div class="kpi fragment">
+<p><span class="kpi-value">2.03M edges</span> <span class="kpi-label"><code>4V5D</code> ribosome solved in 229 ms (<code>UniformGrid</code>)</span></p>
+</div>
+</div>
+<div class="fragment">
+<div class="quarto-figure quarto-figure-center">
+<figure>
+<p><img data-src="figures/fig-10_contact-graph.svg"></p>
+<figcaption>Contact graph distance work and runtime across all five real structures (incl.&nbsp;<code>1C1G</code>; <code>BruteForce</code> omitted on <code>1AON</code>/<code>4V5D</code>; <code>results/kdtree/contact_graph.csv</code>).</figcaption>
+</figure>
+</div>
+</div>
+<aside class="notes">
+<p>All-pairs contact graphs turn every atom into a query, which hurts BruteForce quadratically. On hemoglobin 4HHB (4,558 atoms), BruteForce runs 20.8 million distance checks in 22.0 milliseconds. UniformGrid runs 251 thousand checks in 3.2 milliseconds (83× less work) and KdTree runs 475 thousand in 3.8 milliseconds. All three return the exact same 27,664 edges and one connected component.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="pick-the-index-that-matches-your-geometry-and-edit-rate" class="slide level2 guide-slide">
+<h2>Pick the index that matches your geometry and edit rate</h2>
+<div class="eyebrow-row">
+<p><span>1. Context · 2. Grids · 3. Trees · <span class="crumb-active">4. Results</span> · 5. Demo</span></p>
+</div>
+<table class="caption-top">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Workload</th>
+<th style="text-align: left;">Best index</th>
+<th style="text-align: left;">Why it wins</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><strong>Static, frozen PDB</strong> (<code>r</code> fixed)</td>
+<td style="text-align: left;"><code>UniformGrid</code> (CSR)</td>
+<td style="text-align: left;">O(1) cell lookup, contiguous memory, <strong>1,072×</strong> faster on <code>4V5D</code></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Dynamic, unbounded or edit-heavy</strong></td>
+<td style="text-align: left;"><code>HashGrid</code></td>
+<td style="text-align: left;">O(1) insert, zero rebuilds (0 vs.&nbsp;15 on 50/25/25 stream)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>Elongated / skewed or exact <em>k</em>-NN</strong></td>
+<td style="text-align: left;"><code>KdTree</code> (<code>LongestSpread</code>)</td>
+<td style="text-align: left;">Adapts splits to spread; <strong>3.3×</strong> fewer checks on <code>needle</code></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Mostly fixed pocket, occasional edits</strong></td>
+<td style="text-align: left;"><code>DynamicKdTree</code></td>
+<td style="text-align: left;">Tombstones + pending buffer amortize local edits (e.g., fragment checks)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>Tiny <em>n</em> or verification baseline</strong></td>
+<td style="text-align: left;"><code>BruteForce</code></td>
+<td style="text-align: left;">Zero preprocessing, exact parity oracle for every index</td>
+</tr>
+</tbody>
+</table>
+<div class="guide-note">
+<p><strong>Limits &amp; what surprised us:</strong> <code>HashGrid</code> beat <code>DynamicKdTree</code> on uniform dynamic workloads (16.96 ms vs.&nbsp;211.05 ms on 50/25/25). Globular proteins are kinder to <code>UniformGrid</code> than synthetic <code>needle</code> or <code>clustered</code> clouds. Timings are single-threaded and warm-cache; <code>BruteForce</code> contact graph is omitted on <code>1AON</code>/<code>4V5D</code>, and in full MD engines rebuild cell lists instead of using tombstones.</p>
+</div>
+<aside class="notes">
+<p>Pause here before opening the live GUI. Static bounded proteins favor UniformGrid CSR, update-heavy dynamic workloads favor HashGrid, elongated clouds and exact k-NN favor KdTree with LongestSpread, and BruteForce stays our exact oracle. Be upfront about limits too: benchmarks are single-threaded and warm-cache, and dynamic indices target local pocket edits, not full-system MD where every atom moves on every frame.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="live-demo-five-indices-exact-parity-and-pruning-traces" class="slide level2">
+<h2>Live demo: five indices, exact parity, and pruning traces</h2>
+<div class="eyebrow-row">
+<p><span>1. Context · 2. Grids · 3. Trees · 4. Results · <span class="crumb-active">5. Demo</span></span></p>
+</div>
+<div class="columns align-top">
+<div class="column" style="width:40%;">
+<p><span class="cue-title">Walkthrough (<code>cargo run --release --bin gui</code>)</span></p>
+<ol type="1">
+<li class="fragment"><strong>Real pocket:</strong> Inspect <code>1HSG</code> with <code>SearchTrace</code> boxes enabled.</li>
+<li class="fragment"><strong>Elongated shape:</strong> Switch to <code>needle</code>, flip <code>Cyclic</code> vs.&nbsp;<code>LongestSpread</code>.</li>
+<li class="fragment"><strong>Query modes:</strong> Toggle radius vs.&nbsp;exact <em>k</em>-NN and check <code>Diff vs BruteForce</code>.</li>
+<li class="fragment"><strong>Dynamic edits:</strong> Insert/delete atoms until <code>rebuild_count</code> increments.</li>
+</ol>
+<div class="qr-card">
+<p><img data-src="figures/qr-slides.svg" alt="QR code for interactive slides"></p>
+<p><strong>Interactive slides &amp; playgrounds</strong><br>
+<code>dsa-pocket.hoangqtran.com</code></p>
+</div>
+</div><div class="column" style="width:60%;">
+<div class="quarto-figure quarto-figure-center">
+<figure>
+<p><img data-src="figures/gui-1hsg-fallback.png"></p>
+<figcaption>Fallback capture of the Rust <code>eframe</code> GUI on <code>1HSG</code> (<code>KdTree</code>, <code>r = 12.5 Å</code>, 401 exact hits across all 5 indices; 79 leaves scanned, 21 subtrees pruned).</figcaption>
+</figure>
+</div>
+</div></div>
+<aside class="notes">
+<p>Switch to the Rust eframe GUI in Light presenter mode. Walk through the four steps in order: first the HIV-1 protease pocket in 1HSG, then the needle cloud to compare LongestSpread against Cyclic live, then toggle k-NN, and finally push DynamicKdTree across its rebuild threshold so pending and tombstones drop back to zero.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="backup-slides" class="slide level2 section-slide" data-visibility="uncounted">
+<h2>Backup slides</h2>
+<p>Complexity matrix, leaf ablation, dynamic workloads, jargon decoder, and reproducibility.</p>
+</section>
+<section id="complexity-matrix-across-all-implemented-structures" class="slide level2 backup-slide" data-visibility="uncounted">
+<h2>Complexity matrix across all implemented structures</h2>
+<table class="caption-top">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Structure</th>
+<th style="text-align: left;">Build</th>
+<th style="text-align: left;">Radius query</th>
+<th style="text-align: left;">Update (ins / del)</th>
+<th style="text-align: left;">Space</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>BruteForce</code></td>
+<td style="text-align: left;">O(N)</td>
+<td style="text-align: left;">O(N)</td>
+<td style="text-align: left;">— (static)</td>
+<td style="text-align: left;">O(N) copy</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>UniformGrid</code> (CSR)</td>
+<td style="text-align: left;">O(N + C)</td>
+<td style="text-align: left;">O(1 + K log K) bounded</td>
+<td style="text-align: left;">Rebuild O(N + C)</td>
+<td style="text-align: left;">O(N + C)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>HashGrid</code></td>
+<td style="text-align: left;">O(N)</td>
+<td style="text-align: left;">O(1 + K log K) bounded</td>
+<td style="text-align: left;">O(1) / O(cell pop)</td>
+<td style="text-align: left;">O(N)</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>KdTree</code> (flat arena)</td>
+<td style="text-align: left;">O(N log N)</td>
+<td style="text-align: left;">O(N^(2/3) + K) typ.</td>
+<td style="text-align: left;">Rebuild O(N log N)</td>
+<td style="text-align: left;">O(N)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>DynamicKdTree</code></td>
+<td style="text-align: left;">O(N log N)</td>
+<td style="text-align: left;">O(N^(2/3) + K + P) typ.</td>
+<td style="text-align: left;">O(√N log N) / O(log N) amort.</td>
+<td style="text-align: left;">O(N)</td>
+</tr>
+</tbody>
+</table>
+<div class="slide-note">
+<p><code>memory_bytes()</code> excludes the shared <code>points: Vec&lt;Point3&gt;</code> copy for static indices (<code>BruteForce</code> reports 0 extra bytes); <code>HashGrid</code> and <code>DynamicKdTree</code> hold no outside copy and count their own <code>points</code> slots. <code>P = |pending|</code>. Contact graph runs N radius queries plus Union-Find at O(α(N)) amortized per edge. <code>DynamicKdTree</code> uncompacted inserts and deletes are O(1), rebuilding when <code>pending ≥ max(√live, 64)</code> or <code>tombstones ≥ max(25%·tree_len, 64)</code>.</p>
+</div>
+</section>
+<section id="leaf-bucket-b-16-balances-work-and-memory-on-1aon" class="slide level2 backup-slide" data-visibility="uncounted">
+<h2>Leaf bucket B = 16 balances work and memory on 1AON</h2>
+<table class="caption-top">
+<colgroup>
+<col style="width: 16%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Dataset (<code>r = 4 Å</code>, <code>LongestSpread</code>)</th>
+<th style="text-align: center;">Leaf B</th>
+<th style="text-align: center;"><code>dist²</code> / query</th>
+<th style="text-align: center;">Nodes / query</th>
+<th style="text-align: center;">Tree bytes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>1AON</code> (58,870 atoms)</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">54.3</td>
+<td style="text-align: center;">55.6</td>
+<td style="text-align: center;">1,021,888</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>1AON</code> (58,870 atoms)</td>
+<td style="text-align: center;"><strong>16</strong></td>
+<td style="text-align: center;"><strong>97.1</strong></td>
+<td style="text-align: center;"><strong>30.6</strong></td>
+<td style="text-align: center;"><strong>432,064</strong></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>1AON</code> (58,870 atoms)</td>
+<td style="text-align: center;">64</td>
+<td style="text-align: center;">208.9</td>
+<td style="text-align: center;">19.0</td>
+<td style="text-align: center;">284,608</td>
+</tr>
+</tbody>
+</table>
+<div class="slide-note">
+<p>Source: <code>results/kdtree_sweep.csv</code> (<code>--release</code>, 200 queries). Moving from <code>B = 4</code> to <code>B = 16</code> cuts tree memory by <strong>2.4×</strong> and node visits by <strong>1.8×</strong> on <code>1AON</code>.</p>
+</div>
+</section>
+<section id="dynamic-workload-comparison-at-n₀-100000-10000-ops" class="slide level2 backup-slide" data-visibility="uncounted">
+<h2>Dynamic workload comparison at n₀ = 100,000 (10,000 ops)</h2>
+<table class="caption-top">
+<colgroup>
+<col style="width: 14%">
+<col style="width: 17%">
+<col style="width: 14%">
+<col style="width: 17%">
+<col style="width: 17%">
+<col style="width: 17%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Distribution</th>
+<th style="text-align: center;">Mix (ins/del/q)</th>
+<th style="text-align: left;">Index</th>
+<th style="text-align: center;">Total ms</th>
+<th style="text-align: center;">Rebuilds</th>
+<th style="text-align: center;"><code>dist²</code> / query</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>uniform</code></td>
+<td style="text-align: center;"><code>50/25/25</code></td>
+<td style="text-align: left;"><code>HashGrid</code></td>
+<td style="text-align: center;">16.96</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">905.9</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>uniform</code></td>
+<td style="text-align: center;"><code>50/25/25</code></td>
+<td style="text-align: left;"><code>DynamicKdTree</code></td>
+<td style="text-align: center;">211.05</td>
+<td style="text-align: center;">15</td>
+<td style="text-align: center;">964.7</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>uniform</code></td>
+<td style="text-align: center;"><code>10/10/80</code></td>
+<td style="text-align: left;"><code>HashGrid</code></td>
+<td style="text-align: center;">52.99</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">895.6</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>uniform</code></td>
+<td style="text-align: center;"><code>10/10/80</code></td>
+<td style="text-align: left;"><code>DynamicKdTree</code></td>
+<td style="text-align: center;">113.14</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">947.5</td>
+</tr>
+</tbody>
+</table>
+<div class="slide-note">
+<p>Source: <code>results/dynamic.csv</code> (<code>--release</code>, <code>r = 8 Å</code>, 5-run median). <code>HashGrid</code> handles update-heavy streams without rebuilding (0 rebuilds), while <code>DynamicKdTree</code> amortizes compaction across 3 rebuilds under query-heavy traffic.</p>
+</div>
+</section>
+<section id="jargon-decoder-for-mixed-cs-and-biology-audiences" class="slide level2 backup-slide" data-visibility="uncounted">
+<h2>Jargon decoder for mixed CS and biology audiences</h2>
+<table class="caption-top">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Term</th>
+<th style="text-align: left;">Plain meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><strong>Å</strong> (Ångström)</td>
+<td style="text-align: left;">0.1 nm; typical covalent bond is ~1.5 Å, pocket contact cutoff is 4 Å.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong><code>dist²</code></strong></td>
+<td style="text-align: left;">Squared Euclidean distance (<code>dx² + dy² + dz²</code>); avoids <code>sqrt()</code> when comparing to <code>r²</code>.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>CSR</strong></td>
+<td style="text-align: left;">Compressed Sparse Row: two flat arrays (<code>cell_start[]</code>, <code>atom_ids[]</code>) instead of one <code>Vec</code> per cell.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Quickselect</strong></td>
+<td style="text-align: left;">Finds the median split point in expected <code>O(n)</code> without fully sorting the slice.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>Tombstone</strong></td>
+<td style="text-align: left;">Boolean flag marking a deleted tree entry so queries skip it without rebuilding the tree.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>α(n)</strong></td>
+<td style="text-align: left;">Inverse Ackermann function; grows so slowly it is <code>≤ 4</code> for any real protein size.</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="benchmark-status-and-reproducibility" class="slide level2 backup-slide" data-visibility="uncounted">
+<h2>Benchmark status and reproducibility</h2>
+<ul>
+<li><strong>Full <code>--release</code> suite complete:</strong> <code>scaling.csv</code>, <code>real.csv</code> (incl.&nbsp;<code>1AON</code>, <code>4V5D</code>), <code>grid_sweep.csv</code>, <code>kdtree_sweep.csv</code>, <code>dynamic.csv</code>, and <code>kdtree/contact_graph.csv</code> all generated on <code>AMD Ryzen 5 4600H</code> (<code>rustc 1.100.0</code>, seed <code>0x5eed2026be7c0001</code>).</li>
+<li><strong>Peak synthetic result (<code>n = 1,000,000</code>, <code>r = 4 Å</code>):</strong> <code>UniformGrid</code> cuts query latency from <strong>1,223 µs</strong> (<code>BruteForce</code>) to <strong>1.13 µs</strong> (<strong>1,081×</strong> faster).</li>
+<li><strong>Reproduce:</strong></li>
+</ul>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="ex">cargo</span> run <span class="at">--release</span> <span class="at">--bin</span> bench <span class="at">--</span> <span class="at">--suite</span> all <span class="at">--out</span> results/</span>
+<span id="cb1-2"><a href="" aria-hidden="true" tabindex="-1"></a><span class="ex">cargo</span> run <span class="at">--release</span> <span class="at">--bin</span> bench_kdtree <span class="at">--</span> <span class="at">--out-dir</span> results/kdtree</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<ul>
+<li><strong>Verification:</strong> Every row asserts exact result parity against <code>BruteForce</code> (<code>matches_brute = true</code>).</li>
+</ul>
+
+</section>
+    </div>
+  <div class="quarto-auto-generated-content" style="display: none;">
+<div class="footer footer-default">
+
+</div>
+</div></div>
+
+  <script>window.backupDefine = window.define; window.define = undefined;</script>
+  <script src="presentation_files/libs/revealjs/dist/reveal.js"></script>
+  <!-- reveal.js plugins -->
+  <script src="presentation_files/libs/revealjs/plugin/quarto-line-highlight/line-highlight.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/pdf-export/pdfexport.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/reveal-menu/menu.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/reveal-menu/quarto-menu.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/quarto-support/support.js"></script>
+  
+
+  <script src="presentation_files/libs/revealjs/plugin/notes/notes.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/search/search.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/zoom/zoom.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/math/math.js"></script>
+  <script>window.define = window.backupDefine; window.backupDefine = undefined;</script>
+
+  <script>
+
+      // Full list of configuration options available at:
+      // https://revealjs.com/config/
+      Reveal.initialize({
+'controlsAuto': true,
+'previewLinksAuto': false,
+'pdfSeparateFragments': false,
+'autoAnimateEasing': "ease",
+'autoAnimateDuration': 1,
+'autoAnimateUnmatched': true,
+'jumpToSlide': true,
+'menu': {"side":"left","useTextContentForMissingTitles":true,"markers":false,"loadIcons":false,"custom":[{"title":"Tools","icon":"\u003ci class=\"fas fa-gear\">\u003c/i>","content":"\u003cul class=\"slide-menu-items\">\n\u003cli class=\"slide-tool-item active\" data-item=\"0\">\u003ca href=\"#\" onclick=\"RevealMenuToolHandlers.fullscreen(event)\">\u003ckbd>f\u003c/kbd> Fullscreen\u003c/a>\u003c/li>\n\u003cli class=\"slide-tool-item\" data-item=\"1\">\u003ca href=\"#\" onclick=\"RevealMenuToolHandlers.speakerMode(event)\">\u003ckbd>s\u003c/kbd> Speaker View\u003c/a>\u003c/li>\n\u003cli class=\"slide-tool-item\" data-item=\"2\">\u003ca href=\"#\" onclick=\"RevealMenuToolHandlers.overview(event)\">\u003ckbd>o\u003c/kbd> Slide Overview\u003c/a>\u003c/li>\n\u003cli class=\"slide-tool-item\" data-item=\"3\">\u003ca href=\"#\" onclick=\"RevealMenuToolHandlers.togglePdfExport(event)\">\u003ckbd>e\u003c/kbd> PDF Export Mode\u003c/a>\u003c/li>\n\u003cli class=\"slide-tool-item\" data-item=\"4\">\u003ca href=\"#\" onclick=\"RevealMenuToolHandlers.toggleScrollView(event)\">\u003ckbd>r\u003c/kbd> Scroll View Mode\u003c/a>\u003c/li>\n\u003cli class=\"slide-tool-item\" data-item=\"5\">\u003ca href=\"#\" onclick=\"RevealMenuToolHandlers.keyboardHelp(event)\">\u003ckbd>?\u003c/kbd> Keyboard Help\u003c/a>\u003c/li>\n\u003c/ul>"}],"openButton":true,"openButtonLabel":"Slide menu"},
+'smaller': false,
+ 
+        // Display controls in the bottom right corner
+        controls: false,
+
+        // Help the user learn the controls by providing hints, for example by
+        // bouncing the down arrow when they first encounter a vertical slide
+        controlsTutorial: false,
+
+        // Determines where controls appear, "edges" or "bottom-right"
+        controlsLayout: 'edges',
+
+        // Visibility rule for backwards navigation arrows; "faded", "hidden"
+        // or "visible"
+        controlsBackArrows: 'faded',
+
+        // Display a presentation progress bar
+        progress: true,
+
+        // Display the page number of the current slide
+        slideNumber: 'c/t',
+
+        // 'all', 'print', or 'speaker'
+        showSlideNumber: 'all',
+
+        // Add the current slide number to the URL hash so that reloading the
+        // page/copying the URL will return you to the same slide
+        hash: true,
+
+        // Start with 1 for the hash rather than 0
+        hashOneBasedIndex: false,
+
+        // Flags if we should monitor the hash and change slides accordingly
+        respondToHashChanges: true,
+
+        // Push each slide change to the browser history
+        history: true,
+
+        // Enable keyboard shortcuts for navigation
+        keyboard: true,
+
+        // Enable the slide overview mode
+        overview: true,
+
+        // Disables the default reveal.js slide layout (scaling and centering)
+        // so that you can use custom CSS layout
+        disableLayout: false,
+
+        // Vertical centering of slides
+        center: false,
+
+        // Enables touch navigation on devices with touch input
+        touch: true,
+
+        // Loop the presentation
+        loop: false,
+
+        // Change the presentation direction to be RTL
+        rtl: false,
+
+        // see https://revealjs.com/vertical-slides/#navigation-mode
+        navigationMode: 'linear',
+
+        // Randomizes the order of slides each time the presentation loads
+        shuffle: false,
+
+        // Turns fragments on and off globally
+        fragments: true,
+
+        // Flags whether to include the current fragment in the URL,
+        // so that reloading brings you to the same fragment position
+        fragmentInURL: false,
+
+        // Flags if the presentation is running in an embedded mode,
+        // i.e. contained within a limited portion of the screen
+        embedded: false,
+
+        // Flags if we should show a help overlay when the questionmark
+        // key is pressed
+        help: true,
+
+        // Flags if it should be possible to pause the presentation (blackout)
+        pause: true,
+
+        // Flags if speaker notes should be visible to all viewers
+        showNotes: false,
+
+        // Global override for autoplaying embedded media (null/true/false)
+        autoPlayMedia: null,
+
+        // Global override for preloading lazy-loaded iframes (null/true/false)
+        preloadIframes: null,
+
+        // Number of milliseconds between automatically proceeding to the
+        // next slide, disabled when set to 0, this value can be overwritten
+        // by using a data-autoslide attribute on your slides
+        autoSlide: 0,
+
+        // Stop auto-sliding after user input
+        autoSlideStoppable: true,
+
+        // Use this method for navigation when auto-sliding
+        autoSlideMethod: null,
+
+        // Specify the average time in seconds that you think you will spend
+        // presenting each slide. This is used to show a pacing timer in the
+        // speaker view
+        defaultTiming: null,
+
+        // Enable slide navigation via mouse wheel
+        mouseWheel: false,
+
+        // The display mode that will be used to show slides
+        display: 'block',
+
+        // Hide cursor if inactive
+        hideInactiveCursor: true,
+
+        // Time before the cursor is hidden (in ms)
+        hideCursorTime: 5000,
+
+        // Opens links in an iframe preview overlay
+        previewLinks: false,
+
+        // Transition style (none/fade/slide/convex/concave/zoom)
+        transition: 'fade',
+
+        // Transition speed (default/fast/slow)
+        transitionSpeed: 'fast',
+
+        // Transition style for full page slide backgrounds
+        // (none/fade/slide/convex/concave/zoom)
+        backgroundTransition: 'none',
+
+        // Number of slides away from the current that are visible
+        viewDistance: 3,
+
+        // Number of slides away from the current that are visible on mobile
+        // devices. It is advisable to set this to a lower number than
+        // viewDistance in order to save resources.
+        mobileViewDistance: 2,
+
+        // The "normal" size of the presentation, aspect ratio will be preserved
+        // when the presentation is scaled to fit different resolutions. Can be
+        // specified using percentage units.
+        width: 1600,
+
+        height: 900,
+
+        // Factor of the display size that should remain empty around the content
+        margin: 6.0e-2,
+
+        math: {
+          mathjax: 'https://cdn.jsdelivr.net/npm/mathjax@2.7.9/MathJax.js',
+          config: 'TeX-AMS_HTML-full',
+          tex2jax: {
+            inlineMath: [['\\(','\\)']],
+            displayMath: [['\\[','\\]']],
+            balanceBraces: true,
+            processEscapes: false,
+            processRefs: true,
+            processEnvironments: true,
+            preview: 'TeX',
+            skipTags: ['script','noscript','style','textarea','pre','code'],
+            ignoreClass: 'tex2jax_ignore',
+            processClass: 'tex2jax_process'
+          },
+        },
+
+        // reveal.js plugins
+        plugins: [QuartoLineHighlight, PdfExport, RevealMenu, QuartoSupport,
+
+          RevealMath,
+          RevealNotes,
+          RevealSearch,
+          RevealZoom
+        ]
+      });
+    </script>
+    <script>
+    document.addEventListener("DOMContentLoaded", () => {
+      const titleSlide = document.getElementById("title-slide");
+      if (!titleSlide || titleSlide.querySelector(".title-qr")) return;
+      const qr = document.createElement("div");
+      qr.className = "title-qr";
+      qr.innerHTML = '<img src="figures/qr-slides.svg" alt="QR code for interactive slides"><span>dsa-pocket.hoangqtran.com</span>';
+      titleSlide.appendChild(qr);
+    });
+    </script>
+    <script id="quarto-html-after-body" type="application/javascript">
+      window.document.addEventListener("DOMContentLoaded", function (event) {
+        const tabsets =  window.document.querySelectorAll(".panel-tabset-tabby")
+        tabsets.forEach(function(tabset) {
+          const tabby = new Tabby('#' + tabset.id);
+        });
+        const isCodeAnnotation = (el) => {
+          for (const clz of el.classList) {
+            if (clz.startsWith('code-annotation-')) {                     
+              return true;
+            }
+          }
+          return false;
+        }
+        const onCopySuccess = function(e) {
+          // button target
+          const button = e.trigger;
+          // don't keep focus
+          button.blur();
+          // flash "checked"
+          button.classList.add('code-copy-button-checked');
+          var currentTitle = button.getAttribute("title");
+          button.setAttribute("title", "Copied!");
+          let tooltip;
+          if (window.bootstrap) {
+            button.setAttribute("data-bs-toggle", "tooltip");
+            button.setAttribute("data-bs-placement", "left");
+            button.setAttribute("data-bs-title", "Copied!");
+            tooltip = new bootstrap.Tooltip(button, 
+              { trigger: "manual", 
+                customClass: "code-copy-button-tooltip",
+                offset: [0, -8]});
+            tooltip.show();    
+          }
+          setTimeout(function() {
+            if (tooltip) {
+              tooltip.hide();
+              button.removeAttribute("data-bs-title");
+              button.removeAttribute("data-bs-toggle");
+              button.removeAttribute("data-bs-placement");
+            }
+            button.setAttribute("title", currentTitle);
+            button.classList.remove('code-copy-button-checked');
+          }, 1000);
+          // clear code selection
+          e.clearSelection();
+        }
+        const getTextToCopy = function(trigger) {
+          const outerScaffold = trigger.parentElement.cloneNode(true);
+          const codeEl = outerScaffold.querySelector('code');
+          for (const childEl of codeEl.children) {
+            if (isCodeAnnotation(childEl)) {
+              childEl.remove();
+            }
+          }
+          return codeEl.innerText;
+        }
+        const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+          text: getTextToCopy
+        });
+        clipboard.on('success', onCopySuccess);
+        if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+          const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+            text: getTextToCopy,
+            container: window.document.getElementById('quarto-embedded-source-code-modal')
+          });
+          clipboardModal.on('success', onCopySuccess);
+        }
+          var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+          var mailtoRegex = new RegExp(/^mailto:/);
+            var filterRegex = new RegExp('/' + window.location.host + '/');
+          var isInternal = (href) => {
+              return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+          }
+          // Inspect non-navigation links and adorn them if external
+          window.quartoDecorateExternalLinks = function (root) {
+         var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+          for (var i=0; i<links.length; i++) {
+            const link = links[i];
+            if (!isInternal(link.href)) {
+              // undo the damage that might have been done by quarto-nav.js in the case of
+              // links that we want to consider external
+              if (link.dataset.originalHref !== undefined) {
+                link.href = link.dataset.originalHref;
+              }
+              if (!link.classList.contains('no-external-icon')) {
+              }
+            }
+          }
+          };
+          window.quartoDecorateExternalLinks(window.document);
+        // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+        // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+        const hideOnEscAndFocusOut = {
+          name: 'hideOnEscAndFocusOut',
+          defaultValue: true,
+          fn(instance) {
+            const dismiss = () => {
+              // A show scheduled by the trigger delay would otherwise reopen it
+              instance.clearDelayTimeouts();
+              instance.hide();
+            };
+            const onKeyDown = (event) => {
+              if (event.key !== 'Escape') {
+                return;
+              }
+              // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+              // except an open reveal.js slide menu, which Esc should close too.
+              // The menu handles keys only when its keyboard option is on.
+              const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+                window.Reveal.getConfig().menu?.keyboard !== false;
+              if (!menuHandlesEsc) {
+                event.stopPropagation();
+              }
+              if (instance.popper.contains(window.document.activeElement)) {
+                // Disabled while refocusing so the focus trigger does not reopen it
+                instance.disable();
+                instance.reference.focus();
+                instance.enable();
+              }
+              dismiss();
+            };
+            const onFocusOut = (event) => {
+              const target = event.relatedTarget;
+              if (target && !instance.reference.contains(target) &&
+                  !instance.popper.contains(target)) {
+                dismiss();
+              }
+            };
+            // On the trigger too: a click trigger (code-annotations: select) has no
+            // blur handling. Attached for the instance's lifetime so leaving the
+            // trigger also cancels a show still pending on the trigger delay.
+            instance.reference.addEventListener('focusout', onFocusOut);
+            return {
+              onShow() {
+                window.document.addEventListener('keydown', onKeyDown, true);
+                instance.popper.addEventListener('focusout', onFocusOut);
+              },
+              onHide() {
+                window.document.removeEventListener('keydown', onKeyDown, true);
+                instance.popper.removeEventListener('focusout', onFocusOut);
+              },
+              onDestroy() {
+                instance.reference.removeEventListener('focusout', onFocusOut);
+              },
+            };
+          },
+        };
+        function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+          const config = {
+            allowHTML: true,
+            maxWidth: 500,
+            delay: 100,
+            arrow: false,
+            appendTo: function(el) {
+                return el.closest('section.slide') || el.parentElement;
+            },
+            interactive: true,
+            interactiveBorder: 10,
+            theme: 'light-border',
+            placement: 'bottom-start',
+            plugins: [hideOnEscAndFocusOut],
+          };
+          if (contentFn) {
+            config.content = contentFn;
+          }
+          if (onTriggerFn) {
+            config.onTrigger = onTriggerFn;
+          }
+          if (onUntriggerFn) {
+            config.onUntrigger = onUntriggerFn;
+          }
+            config['offset'] = [0,0];
+            config['maxWidth'] = 700;
+          window.tippy(el, config); 
+        }
+        const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+        for (var i=0; i<noterefs.length; i++) {
+          const ref = noterefs[i];
+          tippyHover(ref, function() {
+            // use id or data attribute instead here
+            let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+            try { href = new URL(href).hash; } catch {}
+            const id = href.replace(/^#\/?/, "");
+            const note = window.document.getElementById(id);
+            if (note) {
+              return note.innerHTML;
+            } else {
+              return "";
+            }
+          });
+        }
+        const findCites = (el) => {
+          const parentEl = el.parentElement;
+          if (parentEl) {
+            const cites = parentEl.dataset.cites;
+            if (cites) {
+              return {
+                el,
+                cites: cites.split(' ')
+              };
+            } else {
+              return findCites(el.parentElement)
+            }
+          } else {
+            return undefined;
+          }
+        };
+        var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+        for (var i=0; i<bibliorefs.length; i++) {
+          const ref = bibliorefs[i];
+          const citeInfo = findCites(ref);
+          if (citeInfo) {
+            tippyHover(citeInfo.el, function() {
+              var popup = window.document.createElement('div');
+              citeInfo.cites.forEach(function(cite) {
+                var citeDiv = window.document.createElement('div');
+                citeDiv.classList.add('hanging-indent');
+                citeDiv.classList.add('csl-entry');
+                var biblioDiv = window.document.getElementById('ref-' + cite);
+                if (biblioDiv) {
+                  citeDiv.innerHTML = biblioDiv.innerHTML;
+                }
+                popup.appendChild(citeDiv);
+              });
+              return popup.innerHTML;
+            });
+          }
+        }
+      });
+      </script>
+    
+
+</body></html>
