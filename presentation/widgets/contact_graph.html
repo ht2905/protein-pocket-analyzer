@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Contact Graph + Union-Find (DSU) Stepper</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --ink: #1a2024;
+      --muted: #526068;
+      --rule: #e2e8f0;
+      --blue: #0072b2;
+      --blue-fill: #e8f3fa;
+      --teal: #008764;
+      --teal-fill: #e6f6f1;
+      --amber: #c26a00;
+      --amber-fill: #fef3e2;
+      --purple: #6b46c1;
+      --danger: #b43b28;
+      --sans: "Fira Sans", "Liberation Sans", system-ui, sans-serif;
+      --mono: "Fira Code", "Cascadia Mono", ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      line-height: 1.45;
+    }
+    body.embed-mode { padding: 4px 8px; background: transparent; }
+    body.embed-mode.embed-alabaster { background: #faf8f5; }
+
+    .sheet { max-width: 1180px; margin: 0 auto; }
+    header { padding-bottom: 10px; border-bottom: 1.5px solid var(--ink); margin-bottom: 10px; }
+    body.embed-mode header, body.embed-mode footer { display: none; }
+    h1 { margin: 0; font-size: 20px; font-weight: 700; }
+    .subtitle { margin: 2px 0 0; font-size: 13.5px; color: var(--muted); }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 0 10px;
+      border-bottom: 1px solid var(--rule);
+      flex-wrap: wrap;
+    }
+    .btn-group { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    button {
+      font-family: var(--sans);
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--ink);
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 3px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); }
+    button.primary { background: var(--blue-fill); border-color: var(--blue); color: #004c78; }
+    button.active { background: var(--teal-fill); border-color: var(--teal); color: #00523d; }
+    button:disabled { opacity: 0.4; cursor: default; }
+    .step-counter { font-family: var(--mono); font-size: 14px; color: var(--muted); font-weight: 600; }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.38fr) minmax(300px, 0.92fr);
+      gap: 18px;
+      margin-top: 12px;
+      align-items: start;
+    }
+    @media (max-width: 840px) { .workspace { grid-template-columns: 1fr; } }
+
+    svg#stage {
+      width: 100%;
+      height: auto;
+      display: block;
+      border: 1px solid var(--rule);
+      background: #ffffff;
+    }
+
+    .side { display: flex; flex-direction: column; gap: 10px; }
+    .panel { border: 1px solid var(--rule); background: #fff; padding: 10px 12px; }
+    .panel-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin: 0 0 6px;
+    }
+    .step-desc { font-size: 14.5px; margin: 0; line-height: 1.42; }
+
+    table.dsu {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono);
+      font-size: 13.5px;
+    }
+    table.dsu th {
+      font-family: var(--sans);
+      font-size: 11.5px;
+      color: var(--muted);
+      border-bottom: 1px solid var(--ink);
+      padding: 4px 6px;
+      text-align: center;
+    }
+    table.dsu td {
+      padding: 5px 6px;
+      text-align: center;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    footer {
+      margin-top: 12px;
+      padding-top: 8px;
+      border-top: 1px solid var(--rule);
+      font-size: 13px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="sheet">
+    <header>
+      <h1>Contact Graph + Union-Find (DSU)</h1>
+      <p class="subtitle">Connect every atom pair with <code>dist² ≤ r²</code>, then merge components in <code>O(α(n))</code> amortized using path compression + union by rank.</p>
+    </header>
+
+    <div class="controls">
+      <div class="btn-group">
+        <button id="btn-prev" type="button">← Prev</button>
+        <button id="btn-next" type="button" class="primary">Next edge →</button>
+        <button id="btn-reset" type="button">Reset</button>
+      </div>
+      <div class="btn-group">
+        <button id="r-40" type="button">r = 4.0 Å (2 edges)</button>
+        <button id="r-45" type="button" class="active">r = 4.5 Å (4 edges, cycle)</button>
+      </div>
+      <span id="step-counter" class="step-counter">Edge 0 / 4</span>
+    </div>
+
+    <section class="workspace">
+      <svg id="stage" viewBox="0 0 640 400" role="img" aria-label="Contact graph and Union-Find components"></svg>
+      <div class="side">
+        <div class="panel">
+          <div class="panel-title">Current Merge</div>
+          <p id="step-desc" class="step-desc"></p>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">Component Count</div>
+          <div style="display: flex; justify-content: space-between; align-items: baseline;">
+            <span id="comp-count" style="font-family: var(--mono); font-size: 26px; font-weight: 700; color: #0072b2;">6</span>
+            <span style="font-size: 13px; color: #526068;">connected components</span>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">Union-Find Arrays (parent[] &amp; rank[])</div>
+          <table class="dsu">
+            <thead>
+              <tr><th>atom</th><th>A0</th><th>A1</th><th>A2</th><th>A3</th><th>A4</th><th>A5</th></tr>
+            </thead>
+            <tbody id="dsu-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <strong>Why DSU:</strong> On hemoglobin <code>4HHB</code> (4,558 atoms, 27,664 edges), DSU confirms 1 connected component almost instantly after the spatial index emits edges.
+    </footer>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const IS_EMBED = params.has("embed");
+    if (IS_EMBED) {
+      document.body.classList.add("embed-mode");
+      if (params.get("bg") === "alabaster") document.body.classList.add("embed-alabaster");
+    }
+
+    const ATOMS = [
+      { id: "A0", idx: 0, x: 8.5, y: 6.5 },
+      { id: "A1", idx: 1, x: 2.0, y: 2.0 },
+      { id: "A2", idx: 2, x: 5.5, y: 6.0 },
+      { id: "A3", idx: 3, x: 14.5, y: 7.5 },
+      { id: "A4", idx: 4, x: 3.0, y: 9.5 },
+      { id: "A5", idx: 5, x: 9.5, y: 5.0 },
+    ];
+    const COMP_COLORS = ["#0072b2", "#008764", "#c26a00", "#6b46c1", "#b43b28", "#475569"];
+    const WORLD_W = 16, WORLD_H = 12;
+    const PAD_L = 40, PAD_T = 22, PLOT_W = 576, PLOT_H = 348;
+    const sx = (x) => PAD_L + (x / WORLD_W) * PLOT_W;
+    const sy = (y) => PAD_T + ((WORLD_H - y) / WORLD_H) * PLOT_H;
+
+    let cutoff = 4.5;
+    let step = 0;
+
+    function getEdges() {
+      const out = [];
+      for (let i = 0; i < ATOMS.length; i++) {
+        for (let j = i + 1; j < ATOMS.length; j++) {
+          const dx = ATOMS[i].x - ATOMS[j].x;
+          const dy = ATOMS[i].y - ATOMS[j].y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= cutoff * cutoff) out.push({ i, j, d2, d: Math.sqrt(d2) });
+        }
+      }
+      return out;
+    }
+
+    function simulate(edges, upto) {
+      const parent = [0, 1, 2, 3, 4, 5];
+      const rank = [0, 0, 0, 0, 0, 0];
+      let comps = 6;
+
+      function find(x) {
+        if (parent[x] !== x) parent[x] = find(parent[x]);
+        return parent[x];
+      }
+
+      let lastEvent = "Start with 6 isolated components: each atom is its own root (parent[i] = i).";
+      for (let k = 0; k < upto; k++) {
+        const e = edges[k];
+        const ri = find(e.i), rj = find(e.j);
+        if (ri === rj) {
+          lastEvent = `Edge (A${e.i}, A${e.j}), d = ${e.d.toFixed(2)} Å: find(A${e.i}) = find(A${e.j}) = A${ri} → SAME component (cycle ignored).`;
+        } else {
+          if (rank[ri] < rank[rj]) parent[ri] = rj;
+          else if (rank[ri] > rank[rj]) parent[rj] = ri;
+          else { parent[rj] = ri; rank[ri] += 1; }
+          comps -= 1;
+          lastEvent = `Edge (A${e.i}, A${e.j}), d = ${e.d.toFixed(2)} Å: merged roots A${ri} and A${rj} by rank → ${comps} components left.`;
+        }
+      }
+      const roots = [0, 1, 2, 3, 4, 5].map(find);
+      return { parent, rank, comps, roots, lastEvent };
+    }
+
+    function el(tag, attrs = {}, parent = null) {
+      const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+      if (parent) parent.appendChild(n);
+      return n;
+    }
+
+    function render() {
+      const edges = getEdges();
+      step = Math.min(step, edges.length);
+      const state = simulate(edges, step);
+      const svg = document.getElementById("stage");
+      svg.innerHTML = "";
+
+      el("rect", { x: PAD_L, y: PAD_T, width: PLOT_W, height: PLOT_H, fill: "#ffffff", stroke: "#cbd5e1", "stroke-width": 1.2 }, svg);
+      for (let gx = 0; gx <= WORLD_W; gx += 4) {
+        const t = el("text", { x: sx(gx), y: PAD_T + PLOT_H + 18, "text-anchor": "middle", "font-size": 12, fill: "#64748b", "font-family": "Fira Code, monospace" }, svg);
+        t.textContent = gx;
+      }
+      for (let gy = 0; gy <= WORLD_H; gy += 4) {
+        const t = el("text", { x: PAD_L - 8, y: sy(gy) + 4, "text-anchor": "end", "font-size": 12, fill: "#64748b", "font-family": "Fira Code, monospace" }, svg);
+        t.textContent = gy;
+      }
+
+      // Draw candidate edges faintly, processed edges solid
+      edges.forEach((e, k) => {
+        const a = ATOMS[e.i], b = ATOMS[e.j];
+        const done = k < step;
+        const isCurrent = k === step - 1;
+        el("line", {
+          x1: sx(a.x), y1: sy(a.y), x2: sx(b.x), y2: sy(b.y),
+          stroke: isCurrent ? "#c26a00" : done ? COMP_COLORS[state.roots[e.i]] : "#cbd5e1",
+          "stroke-width": isCurrent ? 3.5 : done ? 2.4 : 1.5,
+          "stroke-dasharray": done ? "none" : "5,4",
+        }, svg);
+        const dx = sx(b.x) - sx(a.x);
+        const dy = sy(b.y) - sy(a.y);
+        const len = Math.hypot(dx, dy) || 1;
+        // Offset perpendicular to edge + nudge short A0-A5 edge slightly down-right away from A0
+        const isShortPair = (e.i === 0 && e.j === 5) || (e.i === 5 && e.j === 0);
+        const nx = -dy / len;
+        const ny = dx / len;
+        const mx = (sx(a.x) + sx(b.x)) / 2 + (isShortPair ? 32 : nx * 10);
+        const my = (sy(a.y) + sy(b.y)) / 2 + (isShortPair ? 2 : ny * 10);
+        const lbl = el("text", {
+          x: mx, y: my, "text-anchor": "middle",
+          "font-size": 11.5, "font-weight": isCurrent ? 700 : 500,
+          fill: done ? "#1a2024" : "#64748b", "font-family": "Fira Code, monospace",
+          "paint-order": "stroke", stroke: "#ffffff", "stroke-width": 3.5,
+        }, svg);
+        lbl.textContent = `${e.d.toFixed(1)}Å`;
+      });
+
+      // Draw atoms colored by component root
+      ATOMS.forEach((a, i) => {
+        const col = COMP_COLORS[state.roots[i]];
+        el("circle", { cx: sx(a.x), cy: sy(a.y), r: 16, fill: col, stroke: "#ffffff", "stroke-width": 2.2 }, svg);
+        const t = el("text", {
+          x: sx(a.x), y: sy(a.y) + 4.5, "text-anchor": "middle",
+          "font-size": 12.5, "font-weight": 700, fill: "#ffffff", "font-family": "Fira Code, monospace",
+        }, svg);
+        t.textContent = a.id;
+      });
+
+      document.getElementById("step-counter").textContent = `Edge ${step} / ${edges.length}`;
+      document.getElementById("step-desc").textContent = state.lastEvent;
+      document.getElementById("comp-count").textContent = state.comps;
+
+      const tbody = document.getElementById("dsu-body");
+      tbody.innerHTML = `
+        <tr><td style="font-family:var(--sans);font-weight:700;color:#526068;">parent</td>${state.parent.map((p) => `<td>A${p}</td>`).join("")}</tr>
+        <tr><td style="font-family:var(--sans);font-weight:700;color:#526068;">rank</td>${state.rank.map((r) => `<td>${r}</td>`).join("")}</tr>
+      `;
+
+      document.getElementById("r-40").classList.toggle("active", cutoff === 4.0);
+      document.getElementById("r-45").classList.toggle("active", cutoff === 4.5);
+      document.getElementById("btn-prev").disabled = step === 0;
+      document.getElementById("btn-next").disabled = step === edges.length;
+    }
+
+    document.getElementById("btn-prev").addEventListener("click", () => { step = Math.max(0, step - 1); render(); });
+    document.getElementById("btn-next").addEventListener("click", () => { step = Math.min(getEdges().length, step + 1); render(); });
+    document.getElementById("btn-reset").addEventListener("click", () => { step = 0; render(); });
+    document.getElementById("r-40").addEventListener("click", () => { cutoff = 4.0; step = 0; render(); });
+    document.getElementById("r-45").addEventListener("click", () => { cutoff = 4.5; step = 0; render(); });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "j" || (!IS_EMBED && e.key === "ArrowRight")) { step = Math.min(getEdges().length, step + 1); render(); }
+      else if (e.key === "k" || (!IS_EMBED && e.key === "ArrowLeft")) { step = Math.max(0, step - 1); render(); }
+    });
+
+    render();
+  </script>
+</body>
+</html>
