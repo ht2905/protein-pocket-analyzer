@@ -25,18 +25,22 @@ impl Aabb {
         Self { lo, hi }
     }
 
-    /// Bounding box of `points`; a degenerate box at the origin if empty.
-    pub fn of_points(points: impl IntoIterator<Item = Point3>) -> Self {
+    /// Bounding box of `points`, or `None` if empty.
+    pub fn try_of_points(points: impl IntoIterator<Item = Point3>) -> Option<Self> {
         let mut it = points.into_iter();
-        let Some(first) = it.next() else {
-            return Self::new(Point3::default(), Point3::default());
-        };
-        it.fold(Self::new(first, first), |b, p| {
+        let first = it.next()?;
+        Some(it.fold(Self::new(first, first), |b, p| {
             Self::new(
                 Point3::new(b.lo.x.min(p.x), b.lo.y.min(p.y), b.lo.z.min(p.z)),
                 Point3::new(b.hi.x.max(p.x), b.hi.y.max(p.y), b.hi.z.max(p.z)),
             )
-        })
+        }))
+    }
+
+    /// Bounding box of `points`; a degenerate box at the origin if empty.
+    pub fn of_points(points: impl IntoIterator<Item = Point3>) -> Self {
+        Self::try_of_points(points)
+            .unwrap_or_else(|| Self::new(Point3::default(), Point3::default()))
     }
 
     /// Whether `p` lies in the box widened by `eps` on every side.
@@ -49,6 +53,7 @@ impl Aabb {
     /// Cuts the box with the plane `axis = v` into (lower, upper) halves. Both
     /// halves keep the plane (closed bounds), so points on it lie in both.
     pub fn split(&self, axis: usize, v: f32) -> (Self, Self) {
+        debug_assert!(axis < 3, "axis must be 0, 1, or 2");
         let (mut lower, mut upper) = (*self, *self);
         match axis {
             0 => (lower.hi.x, upper.lo.x) = (v, v),

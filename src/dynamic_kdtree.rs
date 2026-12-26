@@ -14,7 +14,7 @@
 use std::mem::size_of;
 
 use crate::hashgrid::DynamicIndex;
-use crate::index::{QueryStats, SpatialIndex};
+use crate::index::{QueryStats, SpatialIndex, assert_valid_points, is_invalid_radius_query};
 use crate::kdtree::{KdTree, KdTreeConfig};
 use crate::point::Point3;
 use crate::trace::{Aabb, NoTrace, SearchTrace, TracedQuery, Tracer};
@@ -97,13 +97,7 @@ impl DynamicKdTree {
             rebuild_ratio.is_finite() && rebuild_ratio > 0.0 && rebuild_ratio <= 1.0,
             "rebuild_ratio must be finite and in (0, 1]"
         );
-        assert!(
-            u32::try_from(points.len()).is_ok(),
-            "atom indices are u32: at most u32::MAX points"
-        );
-        for &p in points {
-            assert_finite(p);
-        }
+        assert_valid_points(points);
 
         let n = points.len();
         Self {
@@ -181,6 +175,8 @@ impl DynamicKdTree {
         self.tree_alive = vec![true; live_pts.len()];
         self.pending.clear();
         self.deleted_in_tree = 0;
+        debug_assert_eq!(self.tree_ids.len(), live);
+        debug_assert_eq!(self.tree_alive.len(), live);
     }
 
     fn pending_limit(&self) -> usize {
@@ -200,17 +196,9 @@ impl DynamicKdTree {
     }
 }
 
-#[inline]
-fn assert_finite(p: Point3) {
-    assert!(
-        p.x.is_finite() && p.y.is_finite() && p.z.is_finite(),
-        "point has non-finite coordinate: {p:?}"
-    );
-}
-
 impl DynamicIndex for DynamicKdTree {
     fn insert(&mut self, p: Point3) -> u32 {
-        assert_finite(p);
+        p.assert_finite();
         let id = if let Some(id) = self.free.pop() {
             id
         } else {
@@ -239,8 +227,10 @@ impl DynamicIndex for DynamicKdTree {
         match loc {
             SlotLoc::Free => return false,
             SlotLoc::InTree(local_i) => {
+                debug_assert!(self.tree_alive[local_i], "tombstone removed twice");
                 self.tree_alive[local_i] = false;
                 self.deleted_in_tree += 1;
+                debug_assert!(self.deleted_in_tree <= self.tree_ids.len());
             }
             SlotLoc::Pending(pos) => {
                 self.pending.swap_remove(pos);
@@ -302,25 +292,23 @@ impl DynamicKdTree {
         tracer: &mut T,
     ) {
         out.clear();
-        if r.is_nan()
-            || r < 0.0
-            || self.is_empty()
-            || !q.x.is_finite()
-            || !q.y.is_finite()
-            || !q.z.is_finite()
-        {
+        if is_invalid_radius_query(q, r) || self.is_empty() {
             return;
         }
 
         if !self.tree_ids.is_empty() {
-            let mut local_hits = Vec::new();
-            self.tree.query(q, r, &mut local_hits, stats, tracer);
-            for local_i in local_hits {
-                let li = local_i as usize;
+            self.tree.query_unsorted(q, r, out, stats, tracer);
+            // Filter tombstones and map local tree ids -> external slot ids in place
+            // (zero temporary allocation and avoids sorting twice).
+            let mut write = 0;
+            for read in 0..out.len() {
+                let li = out[read] as usize;
                 if self.tree_alive[li] {
-                    out.push(self.tree_ids[li]);
+                    out[write] = self.tree_ids[li];
+                    write += 1;
                 }
             }
+            out.truncate(write);
         }
 
         if !self.pending.is_empty() {

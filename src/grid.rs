@@ -4,7 +4,7 @@
 //! cell: `atom_ids[cell_start[c]..cell_start[c + 1]]` are the atoms of cell `c`.
 //! No hashing and no per-cell allocation: two flat `u32` arrays.
 
-use crate::index::{QueryStats, SpatialIndex};
+use crate::index::{QueryStats, SpatialIndex, assert_valid_points, is_invalid_radius_query};
 use crate::point::Point3;
 use crate::trace::{Aabb, NoTrace, SearchTrace, TracedQuery, Tracer};
 
@@ -22,6 +22,7 @@ const MAX_CELLS: usize = 4 * 1024 * 1024;
 ///   size (the cell range covers the whole grid).
 /// - space O(n + C) words.
 pub struct UniformGrid {
+    /// Atom positions permuted into cell order for sequential L1 cache scans.
     points: Vec<Point3>,
     /// Min corner of the bounding box = corner of cell (0, 0, 0).
     origin: [f32; 3],
@@ -37,58 +38,49 @@ pub struct UniformGrid {
     atom_ids: Vec<u32>,
 }
 
-fn coords(p: Point3) -> [f32; 3] {
-    [p.x, p.y, p.z]
-}
-
 impl UniformGrid {
     /// Builds the grid with the given cell edge. The edge is enlarged if the
     /// cell count would exceed `MAX_CELLS`. Panics unless `cell_size` is
-    /// positive and finite. Points must be finite.
+    /// positive and finite, `points.len() <= u32::MAX`, and all points are finite.
     pub fn with_cell_size(points: &[Point3], cell_size: f32) -> Self {
         assert!(
             cell_size > 0.0 && cell_size.is_finite(),
             "cell_size must be positive and finite"
         );
-        assert!(
-            u32::try_from(points.len()).is_ok(),
-            "atom indices are u32: at most u32::MAX points"
-        );
+        assert_valid_points(points);
 
         // Bounding box. Empty input gets a degenerate box at the origin.
-        let (mut lo, mut hi) = match points.first() {
-            Some(&p) => (coords(p), coords(p)),
+        let (lo, hi) = match Aabb::try_of_points(points.iter().copied()) {
+            Some(b) => (b.lo.to_array(), b.hi.to_array()),
             None => ([0.0; 3], [0.0; 3]),
         };
-        for &p in points {
-            let c = coords(p);
-            for a in 0..3 {
-                lo[a] = lo[a].min(c[a]);
-                hi[a] = hi[a].max(c[a]);
-            }
-        }
-        let extent = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        // Compute extent and cell-edge scaling in f64 so extreme finite
+        // coordinates (e.g. +/-1e38) cannot overflow f32 or usize.
+        let extent = [0, 1, 2].map(|a| hi[a] as f64 - lo[a] as f64);
 
-        // Dimensions; enlarge the cell edge until C <= MAX_CELLS. Each round
-        // scales the edge by the cube root of the overshoot, so it converges
-        // in a few iterations. The count is checked in f64 to avoid overflow.
-        let mut cs = cell_size;
-        let (inv, dims) = loop {
-            let inv = 1.0 / cs;
-            let dims = [0, 1, 2].map(|a| (extent[a] * inv).floor() as usize + 1);
-            let cells: f64 = dims.iter().map(|&d| d as f64).product();
+        let mut cs_f64 = cell_size as f64;
+        let dims = loop {
+            let inv = 1.0 / cs_f64;
+            let dims_f = [0, 1, 2].map(|a| (extent[a] * inv).floor() + 1.0);
+            let cells: f64 = dims_f.iter().product();
             if cells <= MAX_CELLS as f64 {
-                break (inv, dims);
+                break dims_f.map(|d| d as usize);
             }
-            cs *= ((cells / MAX_CELLS as f64).cbrt() as f32 * 1.01).max(1.01);
+            cs_f64 *= ((cells / MAX_CELLS as f64).cbrt() * 1.01).max(1.01);
+            assert!(
+                cs_f64.is_finite() && (cs_f64 as f32).is_finite(),
+                "cell_size overflowed f32 for coordinate extent"
+            );
         };
+        let cs = cs_f64 as f32;
+        let inv = (1.0 / cs_f64) as f32;
 
         let max_abs = lo
             .iter()
             .chain(hi.iter())
             .fold(0.0f32, |m, v| m.max(v.abs()));
         let mut grid = Self {
-            points: points.to_vec(),
+            points: Vec::new(),
             origin: lo,
             cell_size: cs,
             inv_cell_size: inv,
@@ -98,25 +90,30 @@ impl UniformGrid {
             atom_ids: Vec::new(),
         };
 
-        // Counting sort. Pass 1: population of each cell (stored one slot
-        // ahead so the prefix sum below turns it into start offsets).
+        // Counting sort without cloning `start`: allocate C + 2 slots, count
+        // cell c into start[c + 2], prefix-sum, then use start[c + 1] as the
+        // write cursor while scattering both atom ids and points into cell order.
         let num_cells = dims[0] * dims[1] * dims[2];
-        let cell_of: Vec<usize> = points.iter().map(|&p| grid.cell_of(p)).collect();
-        let mut start = vec![0u32; num_cells + 1];
+        let cell_of: Vec<u32> = points.iter().map(|&p| grid.cell_of(p) as u32).collect();
+        let mut start = vec![0u32; num_cells + 2];
         for &c in &cell_of {
-            start[c + 1] += 1;
+            start[c as usize + 2] += 1;
         }
-        for c in 0..num_cells {
-            start[c + 1] += start[c];
+        for c in 1..start.len() {
+            start[c] += start[c - 1];
         }
-        // Pass 2: scatter. Visiting atoms in ascending order keeps every cell's
-        // list ascending. `next` is the write cursor of each cell.
-        let mut next = start.clone();
         let mut ids = vec![0u32; points.len()];
+        let mut sorted_points = vec![Point3::default(); points.len()];
         for (i, &c) in cell_of.iter().enumerate() {
-            ids[next[c] as usize] = i as u32;
-            next[c] += 1;
+            let dst = start[c as usize + 1] as usize;
+            start[c as usize + 1] += 1;
+            ids[dst] = i as u32;
+            sorted_points[dst] = points[i];
         }
+        start.pop();
+        debug_assert_eq!(start[num_cells] as usize, points.len());
+
+        grid.points = sorted_points;
         grid.cell_start = start;
         grid.atom_ids = ids;
         grid
@@ -134,19 +131,22 @@ impl UniformGrid {
 
     /// Cell index along `axis` containing coordinate `v`, clamped to the grid.
     /// Monotone in `v`, so a query range built from it never misses a point.
+    #[inline]
     fn axis_cell(&self, axis: usize, v: f32) -> usize {
         let t = ((v - self.origin[axis]) * self.inv_cell_size).floor();
         t.clamp(0.0, (self.dims[axis] - 1) as f32) as usize
     }
 
+    #[inline]
     fn cell_of(&self, p: Point3) -> usize {
-        let c = coords(p);
+        let c = p.to_array();
         let [ix, iy, iz] = [0, 1, 2].map(|a| self.axis_cell(a, c[a]));
         (iz * self.dims[1] + iy) * self.dims[0] + ix
     }
 
     /// Squared distance along one axis from `v` to the slab of cell `i`
     /// (0 if `v` is inside it), widened by `slack`.
+    #[inline]
     fn gap_sq(&self, axis: usize, i: usize, v: f32) -> f32 {
         let lo = self.origin[axis] + i as f32 * self.cell_size - self.slack;
         let hi = lo + self.cell_size + 2.0 * self.slack;
@@ -203,12 +203,11 @@ impl UniformGrid {
         tracer: &mut T,
     ) {
         out.clear();
-        // Negative or NaN radius: nothing can match, so do no work.
-        if r.is_nan() || r < 0.0 || self.atom_ids.is_empty() {
+        if is_invalid_radius_query(q, r) || self.atom_ids.is_empty() {
             return;
         }
         let r_sq = r * r;
-        let qc = coords(q);
+        let qc = q.to_array();
         // Cell range of the cube q +/- r, clamped to the grid. Outside the
         // bounding box the range collapses onto edge cells, and the box test
         // below then rejects them without touching an atom.
@@ -251,10 +250,13 @@ impl UniformGrid {
                     stats.visit();
                     let (calls_before, hits_before) = (stats.dist_sq_calls, out.len());
                     let c = (iz * ny + iy) * nx + ix;
-                    let ids = &self.atom_ids
-                        [self.cell_start[c] as usize..self.cell_start[c + 1] as usize];
-                    for &id in ids {
-                        if stats.within(self.points[id as usize], q, r_sq) {
+                    let start = self.cell_start[c] as usize;
+                    let end = self.cell_start[c + 1] as usize;
+                    for (&p, &id) in self.points[start..end]
+                        .iter()
+                        .zip(&self.atom_ids[start..end])
+                    {
+                        if stats.within(p, q, r_sq) {
                             out.push(id);
                         }
                     }

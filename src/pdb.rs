@@ -7,7 +7,7 @@ use crate::point::Point3;
 use flate2::read::GzDecoder;
 use std::fmt;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Cursor, Read};
+use std::io::{BufRead, BufReader, Cursor};
 use std::path::Path;
 
 /// One atom record. `pos` is in Angstroms.
@@ -95,23 +95,35 @@ pub fn parse_pdb(text: &str) -> Result<Vec<Atom>, PdbError> {
 /// Parses the first MODEL only. Atoms keep file order, so atom `i` of the
 /// result is point `i` of `positions`, matching the `SpatialIndex` contract.
 pub fn parse_pdb_with(text: &str, opts: PdbOptions) -> Result<Vec<Atom>, PdbError> {
+    parse_pdb_reader(Cursor::new(text.as_bytes()), opts)
+}
+
+/// Streams a fixed-column PDB file from any `BufRead` without buffering the
+/// entire file into one `String`. Keeps the first MODEL only.
+pub fn parse_pdb_reader<R: BufRead>(
+    mut reader: R,
+    opts: PdbOptions,
+) -> Result<Vec<Atom>, PdbError> {
     let mut atoms = Vec::new();
-    // `lines()` also strips a trailing '\r', so CRLF files parse unchanged.
-    for (i, line) in text.lines().enumerate() {
-        let line_no = i + 1;
-        let is_het = if line.starts_with("ATOM") {
+    let mut line = String::new();
+    let mut line_no = 0usize;
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
+        line_no += 1;
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        let is_het = if trimmed.starts_with("ATOM") {
             false
-        } else if line.starts_with("HETATM") {
+        } else if trimmed.starts_with("HETATM") {
             true
-        } else if line.starts_with("ENDMDL") {
+        } else if trimmed.starts_with("ENDMDL") {
             break; // end of the first model: later models are ignored
         } else {
             continue;
         };
-        let atom = parse_atom_line(line, line_no)?;
-        if let Some(atom) = atom
-            && keep(&atom, is_het, opts)
-        {
+        if let Some(atom) = parse_atom_line(trimmed, line_no, is_het, opts)? {
             atoms.push(atom);
         }
     }
@@ -123,8 +135,8 @@ pub fn load_pdb(path: impl AsRef<Path>) -> Result<Vec<Atom>, PdbError> {
 }
 
 pub fn load_pdb_with(path: impl AsRef<Path>, opts: PdbOptions) -> Result<Vec<Atom>, PdbError> {
-    let text = std::fs::read_to_string(path)?;
-    parse_pdb_with(&text, opts)
+    let file = File::open(path)?;
+    parse_pdb_reader(BufReader::new(file), opts)
 }
 
 /// Parses an mmCIF string with default options.
@@ -159,20 +171,11 @@ pub fn load_structure_with(
     let is_cif = stem.ends_with(".cif") || stem.ends_with(".mmcif");
 
     let file = File::open(path)?;
-    if is_cif {
-        if is_gz {
-            parse_mmcif_reader(BufReader::new(GzDecoder::new(file)), opts)
-        } else {
-            parse_mmcif_reader(BufReader::new(file), opts)
-        }
-    } else if is_gz {
-        let mut text = String::new();
-        GzDecoder::new(file).read_to_string(&mut text)?;
-        parse_pdb_with(&text, opts)
-    } else {
-        let mut text = String::new();
-        BufReader::new(file).read_to_string(&mut text)?;
-        parse_pdb_with(&text, opts)
+    match (is_cif, is_gz) {
+        (true, true) => parse_mmcif_reader(BufReader::new(GzDecoder::new(file)), opts),
+        (true, false) => parse_mmcif_reader(BufReader::new(file), opts),
+        (false, true) => parse_pdb_reader(BufReader::new(GzDecoder::new(file)), opts),
+        (false, false) => parse_pdb_reader(BufReader::new(file), opts),
     }
 }
 
@@ -398,33 +401,37 @@ pub fn parse_mmcif_reader<R: BufRead>(
             })?
         };
 
-        let pick = |primary: Option<usize>, fallback: Option<usize>| -> String {
+        let pick_str = |primary: Option<usize>, fallback: Option<usize>| -> &str {
             for idx in [primary, fallback].into_iter().flatten() {
                 let s = tok(idx);
                 if s != "." && s != "?" {
-                    return s.to_string();
+                    return s;
                 }
             }
-            String::new()
+            ""
         };
 
-        let name = pick(cols.auth_atom_id, cols.label_atom_id);
-        let res_name = pick(cols.auth_comp_id, cols.label_comp_id);
-        let chain_str = pick(cols.auth_asym_id, cols.label_asym_id);
-        let chain = chain_str.chars().next().unwrap_or(' ');
-        let element = pick(cols.type_symbol, None);
+        let res_name_str = pick_str(cols.auth_comp_id, cols.label_comp_id);
+        if !keep_res(res_name_str, is_het, opts) {
+            continue;
+        }
 
-        let atom = Atom {
+        let name = pick_str(cols.auth_atom_id, cols.label_atom_id).to_string();
+        let res_name = res_name_str.to_string();
+        let chain = pick_str(cols.auth_asym_id, cols.label_asym_id)
+            .chars()
+            .next()
+            .unwrap_or(' ');
+        let element = pick_str(cols.type_symbol, None).to_string();
+
+        atoms.push(Atom {
             name,
             res_name,
             chain,
             res_seq,
             element,
             pos: Point3::new(x, y, z),
-        };
-        if keep(&atom, is_het, opts) {
-            atoms.push(atom);
-        }
+        });
     }
 
     Ok(atoms)
@@ -435,15 +442,22 @@ pub fn positions(atoms: &[Atom]) -> Vec<Point3> {
     atoms.iter().map(|a| a.pos).collect()
 }
 
-fn keep(atom: &Atom, is_het: bool, opts: PdbOptions) -> bool {
+#[inline]
+fn keep_res(res_name: &str, is_het: bool, opts: PdbOptions) -> bool {
     if is_het && !opts.include_hetatm {
         return false;
     }
-    atom.res_name != "HOH" || opts.include_water
+    res_name != "HOH" || opts.include_water
 }
 
-/// Returns `Ok(None)` for an alternate location other than ' ' or 'A'.
-fn parse_atom_line(line: &str, line_no: usize) -> Result<Option<Atom>, PdbError> {
+/// Returns `Ok(None)` for filtered records or an alternate location other than ' ' or 'A'.
+/// Validates required numeric fields first so malformed records are never silently skipped.
+fn parse_atom_line(
+    line: &str,
+    line_no: usize,
+    is_het: bool,
+    opts: PdbOptions,
+) -> Result<Option<Atom>, PdbError> {
     if line.len() < 54 {
         return Err(PdbError::ShortLine {
             line: line_no,
@@ -486,6 +500,10 @@ fn parse_atom_line(line: &str, line_no: usize) -> Result<Option<Atom>, PdbError>
     if alt != " " && alt != "A" {
         return Ok(None);
     }
+    let res_name_str = col(18, 20, "resName")?.trim();
+    if !keep_res(res_name_str, is_het, opts) {
+        return Ok(None);
+    }
     let chain = col(22, 22, "chainID")?.chars().next().unwrap_or(' ');
     // Element is optional in practice; short lines simply have none.
     let element = if line.len() >= 77 {
@@ -496,7 +514,7 @@ fn parse_atom_line(line: &str, line_no: usize) -> Result<Option<Atom>, PdbError>
 
     Ok(Some(Atom {
         name: col(13, 16, "name")?.trim().to_string(),
-        res_name: col(18, 20, "resName")?.trim().to_string(),
+        res_name: res_name_str.to_string(),
         chain,
         res_seq,
         element,
