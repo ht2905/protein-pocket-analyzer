@@ -7,14 +7,7 @@ use protein_pocket_analyzer::{Aabb, Point3};
 
 /// Axis-aligned bounding box `(min, max)` of the points, or `None` if empty.
 pub fn bounding_box(points: impl IntoIterator<Item = Point3>) -> Option<(Point3, Point3)> {
-    let mut it = points.into_iter();
-    let first = it.next()?;
-    let (mut lo, mut hi) = (first, first);
-    for p in it {
-        lo = Point3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
-        hi = Point3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
-    }
-    Some((lo, hi))
+    Aabb::try_of_points(points).map(|b| (b.lo, b.hi))
 }
 
 /// Orbit camera with an orthographic projection.

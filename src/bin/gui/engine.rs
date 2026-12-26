@@ -7,11 +7,13 @@
 //! - Dynamic indexes (HashGrid, DynamicKdTree) are kept alive and updated in
 //!   place by `insert`/`remove`, so their incremental state (tombstones,
 //!   pending buffer) is what the queries measure.
-//! - Static indexes (BruteForce, UniformGrid, KdTree) are rebuilt on every run
-//!   from the live atoms in slot order. Their local result index `i` maps back to
-//!   slot id `live_ids[i]`. `live_ids` is ascending, so the mapped result stays
-//!   sorted. Every index therefore answers over the same atom set and ids.
+//! - Static indexes (BruteForce, UniformGrid, KdTree) are built lazily from
+//!   the live atoms in slot order and cached until the model or build params
+//!   change. Their local result index `i` maps back to slot id `live_ids[i]`.
+//!   `live_ids` is ascending, so the mapped result stays sorted. Every index
+//!   therefore answers over the same atom set and ids.
 
+use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use protein_pocket_analyzer::datagen::{Rng, clustered_points, needle_points, uniform_points};
@@ -220,6 +222,64 @@ pub struct TraceRun {
     pub atoms: usize,
 }
 
+#[derive(Default)]
+struct StaticCache {
+    live_ids: Vec<u32>,
+    live_pts: Vec<Point3>,
+    live_ready: bool,
+    brute: Option<(BruteForce, Duration)>,
+    grid: Option<(UniformGrid, Duration)>,
+    kdtree: Option<(KdTree, Duration)>,
+}
+
+impl StaticCache {
+    fn clear(&mut self) {
+        self.live_ready = false;
+        self.brute = None;
+        self.grid = None;
+        self.kdtree = None;
+    }
+
+    fn ensure_live(&mut self, slots: &[Option<Point3>]) {
+        if self.live_ready {
+            return;
+        }
+        self.live_ids.clear();
+        self.live_pts.clear();
+        for (i, s) in slots.iter().enumerate() {
+            if let Some(p) = s {
+                self.live_ids.push(i as u32);
+                self.live_pts.push(*p);
+            }
+        }
+        self.live_ready = true;
+    }
+
+    fn brute(&mut self) -> &(BruteForce, Duration) {
+        let pts = &self.live_pts;
+        self.brute.get_or_insert_with(|| {
+            let t = Instant::now();
+            (BruteForce::build(pts), t.elapsed())
+        })
+    }
+
+    fn grid(&mut self, cell_size: f32) -> &(UniformGrid, Duration) {
+        let pts = &self.live_pts;
+        self.grid.get_or_insert_with(|| {
+            let t = Instant::now();
+            (UniformGrid::with_cell_size(pts, cell_size), t.elapsed())
+        })
+    }
+
+    fn kdtree(&mut self, cfg: KdTreeConfig) -> &(KdTree, Duration) {
+        let pts = &self.live_pts;
+        self.kdtree.get_or_insert_with(|| {
+            let t = Instant::now();
+            (KdTree::with_config(pts, cfg), t.elapsed())
+        })
+    }
+}
+
 pub struct Engine {
     slots: Vec<Option<Point3>>,
     free: Vec<u32>,
@@ -228,11 +288,12 @@ pub struct Engine {
     hash_build: Duration,
     dkd: DynamicKdTree,
     dkd_build: Duration,
+    static_cache: RefCell<StaticCache>,
 }
 
 impl Engine {
-    /// Atom `i` of `points` gets id `i`. Panics on non-positive cell size or
-    /// zero leaf capacity (the GUI clamps both).
+    /// Atom `i` of `points` gets id `i`. Panics on non-positive cell size,
+    /// zero leaf capacity, or non-finite coordinates.
     pub fn new(points: &[Point3], params: Params) -> Self {
         let mut e = Self {
             slots: points.iter().copied().map(Some).collect(),
@@ -242,15 +303,18 @@ impl Engine {
             hash_build: Duration::ZERO,
             dkd: DynamicKdTree::new(),
             dkd_build: Duration::ZERO,
+            static_cache: RefCell::new(StaticCache::default()),
         };
         e.rebuild_dynamic();
         e
     }
 
-    /// Changes build parameters; rebuilds the dynamic indexes if they changed.
+    /// Changes build parameters; rebuilds the dynamic indexes and invalidates
+    /// cached static indexes if parameters changed.
     pub fn set_params(&mut self, params: Params) {
         if params != self.params {
             self.params = params;
+            self.static_cache.borrow_mut().clear();
             self.rebuild_dynamic();
         }
     }
@@ -315,6 +379,7 @@ impl Engine {
     /// Inserts into the model and both dynamic indexes; returns the shared id.
     /// Panics if `p` is not finite.
     pub fn insert(&mut self, p: Point3) -> u32 {
+        p.assert_finite();
         let id = match self.free.pop() {
             Some(id) => {
                 self.slots[id as usize] = Some(p);
@@ -328,6 +393,7 @@ impl Engine {
         let h = self.hash.insert(p);
         let d = self.dkd.insert(p);
         assert_eq!((h, d), (id, id), "dynamic index ids out of sync");
+        self.static_cache.borrow_mut().clear();
         id
     }
 
@@ -341,6 +407,7 @@ impl Engine {
         let h = self.hash.remove(id);
         let d = self.dkd.remove(id);
         assert!(h && d, "dynamic index ids out of sync");
+        self.static_cache.borrow_mut().clear();
         true
     }
 
@@ -353,30 +420,58 @@ impl Engine {
         let mut hits = Vec::new();
         let (build_time, query_time, memory_bytes) = match kind {
             IndexKind::HashGrid => {
-                let qt = timed_queries(&self.hash, q, r, &mut hits, &mut stats);
+                let qt = timed_median(
+                    |out, st| self.hash.radius_query(q, r, out, st),
+                    &mut hits,
+                    &mut stats,
+                );
                 (self.hash_build, qt, self.hash.memory_bytes())
             }
             IndexKind::DynamicKdTree => {
-                let qt = timed_queries(&self.dkd, q, r, &mut hits, &mut stats);
+                let qt = timed_median(
+                    |out, st| self.dkd.radius_query(q, r, out, st),
+                    &mut hits,
+                    &mut stats,
+                );
                 (self.dkd_build, qt, self.dkd.memory_bytes())
             }
-            IndexKind::BruteForce => self.run_static(&mut hits, &mut stats, q, r, |pts| {
-                (BruteForce::build(pts), |_: &BruteForce| 0usize)
-            }),
-            IndexKind::UniformGrid => {
-                let cs = self.params.cell_size;
-                self.run_static(&mut hits, &mut stats, q, r, |pts| {
-                    (
-                        UniformGrid::with_cell_size(pts, cs),
-                        UniformGrid::memory_bytes,
-                    )
-                })
-            }
-            IndexKind::KdTree => {
-                let cfg = self.params.kd;
-                self.run_static(&mut hits, &mut stats, q, r, |pts| {
-                    (KdTree::with_config(pts, cfg), KdTree::memory_bytes)
-                })
+            IndexKind::BruteForce | IndexKind::UniformGrid | IndexKind::KdTree => {
+                let mut cache = self.static_cache.borrow_mut();
+                cache.ensure_live(&self.slots);
+                let (bt, qt, mem) = match kind {
+                    IndexKind::BruteForce => {
+                        let (idx, bt) = cache.brute();
+                        let qt = timed_median(
+                            |out, st| idx.radius_query(q, r, out, st),
+                            &mut hits,
+                            &mut stats,
+                        );
+                        (*bt, qt, 0)
+                    }
+                    IndexKind::UniformGrid => {
+                        let (idx, bt) = cache.grid(self.params.cell_size);
+                        let qt = timed_median(
+                            |out, st| idx.radius_query(q, r, out, st),
+                            &mut hits,
+                            &mut stats,
+                        );
+                        (*bt, qt, idx.memory_bytes())
+                    }
+                    IndexKind::KdTree => {
+                        let (idx, bt) = cache.kdtree(self.params.kd);
+                        let qt = timed_median(
+                            |out, st| idx.radius_query(q, r, out, st),
+                            &mut hits,
+                            &mut stats,
+                        );
+                        (*bt, qt, idx.memory_bytes())
+                    }
+                    _ => unreachable!(),
+                };
+                for h in hits.iter_mut() {
+                    *h = cache.live_ids[*h as usize];
+                }
+                (bt, qt, mem)
             }
         };
         RunResult {
@@ -387,28 +482,6 @@ impl Engine {
             query_time,
             memory_bytes,
         }
-    }
-
-    /// Builds a static index on the live atoms, queries it, maps local indices
-    /// to slot ids. Returns (build time, query time, memory bytes).
-    fn run_static<I: SpatialIndex, M: Fn(&I) -> usize>(
-        &self,
-        hits: &mut Vec<u32>,
-        stats: &mut QueryStats,
-        q: Point3,
-        r: f32,
-        build: impl FnOnce(&[Point3]) -> (I, M),
-    ) -> (Duration, Duration, usize) {
-        let (ids, pts): (Vec<u32>, Vec<Point3>) = self.live().unzip();
-        let t = Instant::now();
-        let (index, memory) = build(&pts);
-        let build_time = t.elapsed();
-        let query_time = timed_queries(&index, q, r, hits, stats);
-        // Monotone map (ids ascending), so the result stays sorted.
-        for h in hits.iter_mut() {
-            *h = ids[*h as usize];
-        }
-        (build_time, query_time, memory(&index))
     }
 
     /// One untimed traced query on `kind` (separate from `run`, so the timings
@@ -427,18 +500,27 @@ impl Engine {
                 self.dkd
                     .radius_query_traced(q, r, &mut hits, &mut stats, &mut trace);
             }
-            IndexKind::BruteForce => {
-                self.trace_static(BruteForce::build, q, r, &mut hits, &mut stats, &mut trace);
-            }
-            IndexKind::UniformGrid => {
-                let cs = self.params.cell_size;
-                let build = |p: &[Point3]| UniformGrid::with_cell_size(p, cs);
-                self.trace_static(build, q, r, &mut hits, &mut stats, &mut trace);
-            }
-            IndexKind::KdTree => {
-                let cfg = self.params.kd;
-                let build = |p: &[Point3]| KdTree::with_config(p, cfg);
-                self.trace_static(build, q, r, &mut hits, &mut stats, &mut trace);
+            IndexKind::BruteForce | IndexKind::UniformGrid | IndexKind::KdTree => {
+                let mut cache = self.static_cache.borrow_mut();
+                cache.ensure_live(&self.slots);
+                match kind {
+                    IndexKind::BruteForce => {
+                        let (idx, _) = cache.brute();
+                        idx.radius_query_traced(q, r, &mut hits, &mut stats, &mut trace);
+                    }
+                    IndexKind::UniformGrid => {
+                        let (idx, _) = cache.grid(self.params.cell_size);
+                        idx.radius_query_traced(q, r, &mut hits, &mut stats, &mut trace);
+                    }
+                    IndexKind::KdTree => {
+                        let (idx, _) = cache.kdtree(self.params.kd);
+                        idx.radius_query_traced(q, r, &mut hits, &mut stats, &mut trace);
+                    }
+                    _ => unreachable!(),
+                }
+                for h in hits.iter_mut() {
+                    *h = cache.live_ids[*h as usize];
+                }
             }
         }
         TraceRun {
@@ -450,60 +532,36 @@ impl Engine {
         }
     }
 
-    fn trace_static<I: TracedQuery>(
-        &self,
-        build: impl FnOnce(&[Point3]) -> I,
-        q: Point3,
-        r: f32,
-        hits: &mut Vec<u32>,
-        stats: &mut QueryStats,
-        trace: &mut SearchTrace,
-    ) {
-        let (ids, pts): (Vec<u32>, Vec<Point3>) = self.live().unzip();
-        build(&pts).radius_query_traced(q, r, hits, stats, trace);
-        for h in hits.iter_mut() {
-            *h = ids[*h as usize];
-        }
-    }
-
     /// Runs an exact k-NN query on `BruteForce` or `KdTree`.
     /// Returned `hits` are sorted ascending by slot id (for fast lookup/diff).
     pub fn run_knn(&self, kind: IndexKind, q: Point3, k: usize) -> RunResult {
-        let (ids, pts): (Vec<u32>, Vec<Point3>) = self.live().unzip();
+        let mut cache = self.static_cache.borrow_mut();
+        cache.ensure_live(&self.slots);
         let mut stats = QueryStats::default();
         let mut hits = Vec::new();
         let (build_time, query_time, memory_bytes) = match kind {
             IndexKind::BruteForce => {
-                let t = Instant::now();
-                let index = BruteForce::build(&pts);
-                let build_time = t.elapsed();
-                let qt = timed_knn(
-                    |p, kk, out, st| index.knn_query(p, kk, out, st),
-                    q,
-                    k,
+                let (idx, bt) = cache.brute();
+                let qt = timed_median(
+                    |out, st| idx.knn_query(q, k, out, st),
                     &mut hits,
                     &mut stats,
                 );
-                (build_time, qt, 0)
+                (*bt, qt, 0)
             }
             IndexKind::KdTree => {
-                let cfg = self.params.kd;
-                let t = Instant::now();
-                let index = KdTree::with_config(&pts, cfg);
-                let build_time = t.elapsed();
-                let qt = timed_knn(
-                    |p, kk, out, st| index.knn_query(p, kk, out, st),
-                    q,
-                    k,
+                let (idx, bt) = cache.kdtree(self.params.kd);
+                let qt = timed_median(
+                    |out, st| idx.knn_query(q, k, out, st),
                     &mut hits,
                     &mut stats,
                 );
-                (build_time, qt, index.memory_bytes())
+                (*bt, qt, idx.memory_bytes())
             }
             _ => panic!("knn_query is only supported on BruteForce and KdTree"),
         };
         for h in hits.iter_mut() {
-            *h = ids[*h as usize];
+            *h = cache.live_ids[*h as usize];
         }
         hits.sort_unstable();
         RunResult {
@@ -580,44 +638,20 @@ impl Engine {
 /// Timed repeats behind `RunResult::query_time`.
 pub const QUERY_REPEATS: usize = 20;
 
-/// One counted k-NN query into `hits`/`stats`, then `QUERY_REPEATS` timed
-/// runs whose work goes to a scratch counter. Returns the median time.
-fn timed_knn(
-    query_fn: impl Fn(Point3, usize, &mut Vec<u32>, &mut QueryStats),
-    q: Point3,
-    k: usize,
-    hits: &mut Vec<u32>,
-    stats: &mut QueryStats,
-) -> Duration {
-    query_fn(q, k, hits, stats);
-    let mut scratch_out = Vec::with_capacity(hits.len());
-    let mut scratch = QueryStats::default();
-    let mut times: Vec<Duration> = (0..QUERY_REPEATS)
-        .map(|_| {
-            let t = Instant::now();
-            query_fn(q, k, &mut scratch_out, &mut scratch);
-            t.elapsed()
-        })
-        .collect();
-    median(&mut times)
-}
-
-/// One counted query into `hits`/`stats`, then `QUERY_REPEATS` timed queries
+/// One counted query into `hits`/`stats`, then `QUERY_REPEATS` timed runs
 /// whose work goes to a scratch counter. Returns the median time.
-fn timed_queries<I: SpatialIndex>(
-    index: &I,
-    q: Point3,
-    r: f32,
+fn timed_median(
+    mut run: impl FnMut(&mut Vec<u32>, &mut QueryStats),
     hits: &mut Vec<u32>,
     stats: &mut QueryStats,
 ) -> Duration {
-    index.radius_query(q, r, hits, stats);
+    run(hits, stats);
     let mut scratch_out = Vec::with_capacity(hits.len());
     let mut scratch = QueryStats::default();
     let mut times: Vec<Duration> = (0..QUERY_REPEATS)
         .map(|_| {
             let t = Instant::now();
-            index.radius_query(q, r, &mut scratch_out, &mut scratch);
+            run(&mut scratch_out, &mut scratch);
             t.elapsed()
         })
         .collect();
@@ -1043,5 +1077,34 @@ mod tests {
         assert_eq!(rows[0].result.hits.len(), 15);
         assert!(rows.iter().all(|r| r.matches_brute));
         assert!(e.max_distance(pts[0], &rows[0].result.hits) > 0.0);
+    }
+
+    #[test]
+    fn static_cache_invalidates_on_edit_and_param_change() {
+        let (mut e, _) = engine(300, 99);
+        let q = e.point(0).unwrap();
+        // Warm cached static indices.
+        assert_all_match(&e, q, 6.0);
+        let grid_mem_before = e.run(IndexKind::UniformGrid, q, 6.0).memory_bytes;
+
+        // Mutating atoms must invalidate cached BruteForce / UniformGrid / KdTree.
+        let added = e.insert(q);
+        assert!(e.run(IndexKind::KdTree, q, 0.0).hits.contains(&added));
+        assert_all_match(&e, q, 6.0);
+        assert!(e.remove(added));
+        assert!(!e.run(IndexKind::UniformGrid, q, 0.0).hits.contains(&added));
+        assert_all_match(&e, q, 6.0);
+
+        // Changing params must invalidate cached UniformGrid / KdTree.
+        e.set_params(Params {
+            cell_size: 16.0,
+            kd: KdTreeConfig {
+                split_policy: SplitPolicy::Cyclic,
+                leaf_capacity: 4,
+            },
+        });
+        let grid_mem_after = e.run(IndexKind::UniformGrid, q, 6.0).memory_bytes;
+        assert_ne!(grid_mem_after, grid_mem_before);
+        assert_all_match(&e, q, 6.0);
     }
 }
