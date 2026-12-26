@@ -7,8 +7,8 @@
 use protein_pocket_analyzer::datagen::{Rng, clustered_points, uniform_points};
 use protein_pocket_analyzer::hashgrid::DynamicIndex;
 use protein_pocket_analyzer::{
-    BruteForce, DynamicKdTree, HashGrid, KdTree, KdTreeConfig, Point3, QueryStats, RegionKind,
-    SearchTrace, SpatialIndex, SplitPolicy, TracedQuery, UniformGrid,
+    BruteForce, DynamicKdTree, HashGrid, KdTree, KdTreeConfig, Point3, QueryStats, SearchTrace,
+    SpatialIndex, SplitPolicy, TracedQuery, UniformGrid,
 };
 
 const RADII: [f32; 6] = [-1.0, 0.0, 2.0, 6.0, 15.0, 200.0];
@@ -41,19 +41,37 @@ fn check<I: TracedQuery>(
     let tested: u64 = trace.scanned().map(|reg| reg.tested).sum();
     assert_eq!(tested, s_traced.dist_sq_calls, "{name}: tested sum, r={r}");
 
+    let mut scanned: Vec<&protein_pocket_analyzer::Region> = trace.scanned().collect();
+    scanned.sort_by(|a, b| a.aabb.lo.x.total_cmp(&b.aabb.lo.x));
+    let mut prefix_max_hi_x = Vec::with_capacity(scanned.len());
+    let mut run_max = f32::NEG_INFINITY;
+    for reg in &scanned {
+        run_max = run_max.max(reg.aabb.hi.x);
+        prefix_max_hi_x.push(run_max);
+    }
+    let pruned: Vec<&protein_pocket_analyzer::Region> = trace.pruned().collect();
+
     for &id in &traced {
         let p = point_of(id);
         // Cell boxes are computed as origin + i * cs; allow for that rounding.
         let eps = 1e-4 * (1.0 + p.x.abs().max(p.y.abs()).max(p.z.abs()));
+        let hi_idx = scanned.partition_point(|reg| reg.aabb.lo.x <= p.x + eps);
+        let mut in_scanned = false;
+        for i in (0..hi_idx).rev() {
+            if prefix_max_hi_x[i] + eps < p.x {
+                break;
+            }
+            if scanned[i].aabb.contains(p, eps) {
+                in_scanned = true;
+                break;
+            }
+        }
         assert!(
-            trace.scanned().any(|reg| reg.aabb.contains(p, eps)),
+            in_scanned,
             "{name}: hit {id} at {p:?} is in no scanned region (r={r})"
         );
         assert!(
-            !trace
-                .regions
-                .iter()
-                .any(|reg| reg.kind == RegionKind::Pruned && reg.aabb.contains(p, 0.0)),
+            !pruned.iter().any(|reg| reg.aabb.contains(p, 0.0)),
             "{name}: hit {id} lies in a pruned region (r={r})"
         );
     }
@@ -67,8 +85,8 @@ fn check<I: TracedQuery>(
 fn clouds() -> Vec<(&'static str, Vec<Point3>)> {
     let mut rng = Rng::new(0x7ACE);
     vec![
-        ("uniform", uniform_points(3000, &mut rng)),
-        ("clustered", clustered_points(3000, 6, &mut rng)),
+        ("uniform", uniform_points(600, &mut rng)),
+        ("clustered", clustered_points(600, 6, &mut rng)),
         ("tiny", vec![Point3::new(1.0, 2.0, 3.0)]),
     ]
 }

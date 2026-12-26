@@ -6,29 +6,28 @@ Rust implementation and benchmark suite comparing five spatial indices—`BruteF
 
 ```sh
 cargo test --all-targets
-cargo run --release --bin gui        # interactive demo (eframe/egui)
+cargo test --no-default-features --all-targets  # headless library & bench (no eframe)
+cargo run --release --bin gui                   # interactive demo (eframe/egui)
 ```
 
-Other binaries:
+Benchmark suites:
 
 ```sh
 cargo run --release --bin bench -- --suite all --out results/
 cargo run --release --bin bench -- --suite all --quick --out results/   # short smoke run
-cargo run --release --bin bench_kdtree                                  # KD-tree split/leaf sweep
-cargo run --release --bin bench_dynamic                                 # dynamic workload benchmark
 ```
 
 ## Layout
 
-- `src/`: `SpatialIndex` trait and `QueryStats` (`index.rs`), `Point3` (`point.rs`), the five indices (`brute.rs`, `grid.rs`, `hashgrid.rs`, `kdtree.rs`, `dynamic_kdtree.rs`), PDB/mmCIF loading (`pdb.rs`), DSU contact graph construction (`contact_graph.rs`), search tracing for the GUI (`trace.rs`), synthetic generators (`datagen.rs`), and the benchmark harness (`bench.rs`, `report.rs`).
-- `src/bin/`: `gui/`, `bench.rs`, `bench_kdtree.rs`, and `bench_dynamic.rs`.
-- `tests/`: equivalence, dynamic, contact-graph, trace, real-PDB, and benchmark CLI/harness tests.
+- `src/`: `SpatialIndex` trait and `QueryStats` (`index.rs`), `Point3` (`point.rs`), the five indices (`brute.rs`, `grid.rs`, `hashgrid.rs`, `kdtree.rs`, `dynamic_kdtree.rs`), streaming PDB/mmCIF loading (`pdb.rs`), DSU contact graph construction (`contact_graph.rs`), search tracing for the GUI (`trace.rs`), synthetic generators (`datagen.rs`), and the unified benchmark harness (`report.rs`).
+- `src/bin/`: `gui/` (`main.rs`, `panels.rs`, `canvas.rs`, `engine.rs`, `view.rs`; gated behind default-on `gui` feature) and `bench.rs`.
+- `tests/`: equivalence & boundary regressions, dynamic contract suite, contact-graph, trace, real-PDB, and benchmark CLI tests.
 - `scripts/`: `download_pdb_ladder.sh` fetches the RCSB structures (`1HSG.pdb`, `4HHB.pdb`, `1C1G.pdb`, `1AON.pdb`, `4V5D.cif.gz`; set `INCLUDE_EXTREME=1` for `3J3Q.cif.gz`) into `data/raw/`. `open_pymol_demo.sh` launches the PyMOL scenes in `demo_pymol.pml` (`PYMOL_ENV`, default `sbvs`).
 - `presentation/`: Quarto Reveal.js deck (`presentation.qmd`) and rendered HTML (`presentation.html`).
 
 ## Benchmark output
 
-`--suite` accepts `all`, `scaling`, `real`, `grid`, `kdtree`, or `dynamic`. Each suite writes one CSV to `--out` (default `results/`, git-ignored). Every run also writes `meta.txt` with the CPU model, core count, OS, `rustc` version, git commit, build profile, seed, and per-suite runtime.
+`--suite` accepts `all`, `scaling`, `real`, `grid`, `kdtree`, `dynamic`, `knn`, or `contact`. Each suite writes one CSV to `--out` (default `results/`, git-ignored). Every run also writes `meta.txt` with the CPU model, core count, OS, `rustc` version, git commit, build profile, seed, and per-suite runtime.
 
 All data comes from a fixed seed (`report::SEED`), so datasets and work counts repeat identically across runs; only timings vary. Every query on every index is checked against `BruteForce`. A single mismatch aborts the run with the dataset, index, query, and radius, so any completed CSV has `matches_brute` equal to `true` on every row. Missing real structures in `data/raw/` are skipped with a warning.
 
@@ -63,3 +62,8 @@ Columns: `dataset,distribution,n0,ops,mix,radius,index,params,total_ms,amortized
 - `dist_sq_calls`: mean per query.
 - `final_n`, `memory_bytes`: values recorded after the sequence finishes.
 - Queries are checked against a brute-force scan of a shadow copy of the live points.
+
+### k-NN (`knn.csv`) and Contact Graph (`contact_graph.csv`)
+
+- `knn.csv`: exact `k`-NN comparison (`BruteForce` vs `KdTree`) on synthetic (`uniform`, `clustered`, `needle`) and real proteins across `k = 1, 8, 16, 32`, with per-query median/p95 timings and oracle verification.
+- `contact_graph.csv`: all-pairs non-covalent contact graph construction (`r = 4.0` Å) and Union-Find connected-component summary across `1HSG`, `4HHB`, `1C1G`, `1AON`, and `4V5D`, verifying identical edge lists and component sizes across `BruteForce` (`n <= 10,000`), `UniformGrid`, `HashGrid`, and `KdTree`.

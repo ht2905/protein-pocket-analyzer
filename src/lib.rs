@@ -1,6 +1,5 @@
 //! Spatial indices for 3D radius-neighbor queries on protein atom coordinates.
 
-pub mod bench;
 pub mod brute;
 pub mod contact_graph;
 pub mod datagen;
@@ -23,7 +22,7 @@ pub use index::{QueryStats, SpatialIndex};
 pub use kdtree::{KdTree, KdTreeConfig, SplitPolicy};
 pub use pdb::{
     Atom, PdbError, PdbOptions, load_pdb, load_structure, load_structure_with, parse_mmcif,
-    parse_mmcif_with, parse_pdb,
+    parse_mmcif_with, parse_pdb, parse_pdb_reader,
 };
 pub use point::Point3;
 pub use trace::{Aabb, Region, RegionKind, SearchTrace, TracedQuery};
