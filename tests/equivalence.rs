@@ -4,7 +4,8 @@
 
 use protein_pocket_analyzer::datagen::{Rng, needle_points};
 use protein_pocket_analyzer::{
-    BruteForce, KdTree, KdTreeConfig, Point3, QueryStats, SpatialIndex, SplitPolicy, UniformGrid,
+    BruteForce, DynamicKdTree, HashGrid, KdTree, KdTreeConfig, Point3, QueryStats, SpatialIndex,
+    SplitPolicy, UniformGrid,
 };
 
 fn uniform(n: usize, rng: &mut Rng) -> Vec<Point3> {
@@ -30,7 +31,7 @@ fn duplicate_heavy(n: usize, rng: &mut Rng) -> Vec<Point3> {
 }
 
 fn oracle(points: &[Point3], q: Point3, r: f32) -> Vec<u32> {
-    if r.is_nan() || r < 0.0 {
+    if r.is_nan() || r < 0.0 || !q.is_finite() {
         return Vec::new();
     }
     let r_sq = r * r;
@@ -87,6 +88,16 @@ fn brute_force_matches_oracle() {
 #[test]
 fn grid_default_cell_size_matches_oracle() {
     run_suite(&UniformGrid::build);
+}
+
+#[test]
+fn hash_grid_default_matches_oracle() {
+    run_suite(&HashGrid::build);
+}
+
+#[test]
+fn dynamic_kdtree_default_matches_oracle() {
+    run_suite(&DynamicKdTree::build);
 }
 
 #[test]
@@ -348,4 +359,120 @@ fn kdtree_knn_matches_brute_force_oracle() {
             }
         }
     }
+}
+
+#[test]
+fn all_indices_reject_non_finite_points_on_build() {
+    let bad_points = [
+        Point3::new(f32::NAN, 0.0, 0.0),
+        Point3::new(0.0, f32::INFINITY, 0.0),
+        Point3::new(0.0, 0.0, f32::NEG_INFINITY),
+    ];
+    for p in bad_points {
+        let pts = [Point3::default(), p];
+        assert!(std::panic::catch_unwind(|| BruteForce::build(&pts)).is_err());
+        assert!(std::panic::catch_unwind(|| UniformGrid::build(&pts)).is_err());
+        assert!(std::panic::catch_unwind(|| HashGrid::build(&pts)).is_err());
+        assert!(std::panic::catch_unwind(|| KdTree::build(&pts)).is_err());
+        assert!(std::panic::catch_unwind(|| DynamicKdTree::build(&pts)).is_err());
+    }
+}
+
+#[test]
+fn all_indices_handle_invalid_queries_with_zero_work() {
+    let pts = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 2.0, 3.0),
+        Point3::new(-4.0, 5.0, -6.0),
+    ];
+    let bf = BruteForce::build(&pts);
+    let ug = UniformGrid::build(&pts);
+    let hg = HashGrid::build(&pts);
+    let kd = KdTree::build(&pts);
+    let dkd = DynamicKdTree::build(&pts);
+    let indices: [&dyn SpatialIndex; 5] = [&bf, &ug, &hg, &kd, &dkd];
+
+    let invalid_queries = [
+        (Point3::new(f32::NAN, 0.0, 0.0), 10.0),
+        (Point3::new(f32::INFINITY, 0.0, 0.0), 10.0),
+        (Point3::new(0.0, f32::NEG_INFINITY, 0.0), f32::INFINITY),
+        (Point3::default(), -1.0),
+        (Point3::default(), f32::NAN),
+        (Point3::default(), f32::NEG_INFINITY),
+    ];
+    for &(q, r) in &invalid_queries {
+        for idx in indices {
+            let mut out = vec![42];
+            let mut stats = QueryStats::default();
+            idx.radius_query(q, r, &mut out, &mut stats);
+            assert!(out.is_empty(), "q={q:?} r={r}");
+            assert_eq!(stats, QueryStats::default(), "q={q:?} r={r}");
+        }
+    }
+
+    for q in [
+        Point3::new(f32::NAN, 0.0, 0.0),
+        Point3::new(f32::INFINITY, 0.0, 0.0),
+    ] {
+        let (mut out, mut stats) = (vec![42], QueryStats::default());
+        bf.knn_query(q, 2, &mut out, &mut stats);
+        assert!(out.is_empty());
+        assert_eq!(stats, QueryStats::default());
+        kd.knn_query(q, 2, &mut out, &mut stats);
+        assert!(out.is_empty());
+        assert_eq!(stats, QueryStats::default());
+    }
+}
+
+#[test]
+fn all_indices_return_all_points_for_infinite_radius() {
+    let pts = [
+        Point3::new(-5.0, 1.0, 2.0),
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(100.0, -50.0, 25.0),
+    ];
+    let bf = BruteForce::build(&pts);
+    let ug = UniformGrid::build(&pts);
+    let hg = HashGrid::build(&pts);
+    let kd = KdTree::build(&pts);
+    let dkd = DynamicKdTree::build(&pts);
+    for idx in [&bf as &dyn SpatialIndex, &ug, &hg, &kd, &dkd] {
+        let mut out = Vec::new();
+        idx.radius_query(
+            Point3::default(),
+            f32::INFINITY,
+            &mut out,
+            &mut QueryStats::default(),
+        );
+        assert_eq!(out, vec![0, 1, 2]);
+    }
+}
+
+#[test]
+fn uniform_grid_extreme_finite_coordinates_do_not_overflow() {
+    let pts = [
+        Point3::new(-1.0e30, 0.0, 0.0),
+        Point3::new(1.0e30, 0.0, 0.0),
+        Point3::new(0.0, 0.0, 0.0),
+    ];
+    let ug = UniformGrid::with_cell_size(&pts, 1.0);
+    assert!(ug.cell_size().is_finite());
+    assert!(ug.num_cells() <= 4 * 1024 * 1024);
+    let mut out = Vec::new();
+    ug.radius_query(
+        Point3::default(),
+        10.0,
+        &mut out,
+        &mut QueryStats::default(),
+    );
+    assert_eq!(out, vec![2]);
+
+    // Also verify +/-1e38 (hi - lo overflows f32, handled safely in f64).
+    let huge = [
+        Point3::new(-1.0e38, 0.0, 0.0),
+        Point3::new(1.0e38, 0.0, 0.0),
+    ];
+    let ug_huge = UniformGrid::with_cell_size(&huge, 1.0);
+    assert!(ug_huge.cell_size().is_finite());
+    assert!(ug_huge.num_cells() <= 4 * 1024 * 1024);
 }

@@ -1,6 +1,6 @@
 //! Report benchmark runner: writes one CSV per suite plus meta.txt.
 //!
-//! cargo run --release --bin bench -- [--suite all|scaling|real|grid|kdtree|dynamic]
+//! cargo run --release --bin bench -- [--suite all|scaling|real|grid|kdtree|dynamic|knn|contact]
 //!                                    [--out DIR] [--quick]
 //!
 //! Defaults: --suite all --out results/. Every query of every index is checked
@@ -12,23 +12,28 @@ use std::process::Command;
 use std::time::Instant;
 
 use protein_pocket_analyzer::report::{
-    Config, SEED, suite_dynamic, suite_grid, suite_kdtree, suite_real, suite_scaling,
+    Config, SEED, suite_contact, suite_dynamic, suite_grid, suite_kdtree, suite_knn, suite_real,
+    suite_scaling,
 };
 
 type Suite = fn(Config) -> String;
 
 /// (CLI name, output file, runner), in run order.
-const SUITES: [(&str, &str, Suite); 5] = [
+const SUITES: [(&str, &str, Suite); 7] = [
     ("scaling", "scaling.csv", suite_scaling),
     ("real", "real.csv", suite_real),
     ("grid", "grid_sweep.csv", suite_grid),
     ("kdtree", "kdtree_sweep.csv", suite_kdtree),
     ("dynamic", "dynamic.csv", suite_dynamic),
+    ("knn", "knn.csv", suite_knn),
+    ("contact", "contact_graph.csv", suite_contact),
 ];
 
-fn usage() -> ! {
-    eprintln!("usage: bench [--suite all|scaling|real|grid|kdtree|dynamic] [--out DIR] [--quick]");
-    std::process::exit(2);
+fn usage(code: i32) -> ! {
+    eprintln!(
+        "usage: bench [--suite all|scaling|real|grid|kdtree|dynamic|knn|contact] [--out DIR] [--quick]"
+    );
+    std::process::exit(code);
 }
 
 /// First line of a command's stdout, or "unknown".
@@ -94,10 +99,11 @@ fn main() {
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
+            "-h" | "--help" => usage(0),
             "--quick" => quick = true,
-            "--suite" => suite = args.next().unwrap_or_else(|| usage()),
-            "--out" => out = args.next().unwrap_or_else(|| usage()).into(),
-            _ => usage(),
+            "--suite" => suite = args.next().unwrap_or_else(|| usage(2)),
+            "--out" => out = args.next().unwrap_or_else(|| usage(2)).into(),
+            _ => usage(2),
         }
     }
     let selected: Vec<_> = SUITES
@@ -105,7 +111,7 @@ fn main() {
         .filter(|(name, _, _)| suite == "all" || suite == *name)
         .collect();
     if selected.is_empty() {
-        usage();
+        usage(2);
     }
     let profile = if cfg!(debug_assertions) {
         eprintln!("warning: debug build, timings are meaningless; use --release");

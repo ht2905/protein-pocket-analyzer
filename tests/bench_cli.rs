@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use protein_pocket_analyzer::report::{DYNAMIC_HEADER, STATIC_HEADER};
+use protein_pocket_analyzer::report::{CONTACT_HEADER, DYNAMIC_HEADER, KNN_HEADER, STATIC_HEADER};
 
 #[test]
 fn quick_run_writes_all_csvs_with_headers() {
@@ -23,6 +23,8 @@ fn quick_run_writes_all_csvs_with_headers() {
         ("grid_sweep.csv", STATIC_HEADER),
         ("kdtree_sweep.csv", STATIC_HEADER),
         ("dynamic.csv", DYNAMIC_HEADER),
+        ("knn.csv", KNN_HEADER),
+        ("contact_graph.csv", CONTACT_HEADER),
     ] {
         let text = std::fs::read_to_string(out.join(file)).expect(file);
         let mut lines = text.lines();
