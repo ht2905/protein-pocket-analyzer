@@ -1,6 +1,6 @@
 //! Baseline: linear scan over all points.
 
-use crate::index::{QueryStats, SpatialIndex};
+use crate::index::{QueryStats, SpatialIndex, assert_valid_points, is_invalid_radius_query};
 use crate::point::Point3;
 use crate::trace::{Aabb, Region, RegionKind, SearchTrace, TracedQuery};
 
@@ -14,9 +14,10 @@ pub struct BruteForce {
 impl BruteForce {
     /// Exact k-NN oracle: clears `out`, then fills it with the `k` nearest atom
     /// indices to `q`, ordered by ascending `(dist_sq, atom_idx)` via `f32::total_cmp`.
+    /// O(N + k log k) via partial selection.
     pub fn knn_query(&self, q: Point3, k: usize, out: &mut Vec<u32>, stats: &mut QueryStats) {
         out.clear();
-        if k == 0 || self.points.is_empty() || q.x.is_nan() || q.y.is_nan() || q.z.is_nan() {
+        if k == 0 || self.points.is_empty() || !q.is_finite() {
             return;
         }
         let mut scored: Vec<(f32, u32)> = self
@@ -25,17 +26,19 @@ impl BruteForce {
             .enumerate()
             .map(|(i, &p)| (stats.dist_sq(p, q), i as u32))
             .collect();
-        scored.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        out.extend(scored.into_iter().take(k).map(|(_, idx)| idx));
+        let cmp = |a: &(f32, u32), b: &(f32, u32)| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1));
+        let take = k.min(scored.len());
+        if take < scored.len() {
+            scored.select_nth_unstable_by(take - 1, cmp);
+        }
+        scored[..take].sort_unstable_by(cmp);
+        out.extend(scored[..take].iter().map(|&(_, idx)| idx));
     }
 }
 
 impl SpatialIndex for BruteForce {
     fn build(points: &[Point3]) -> Self {
-        assert!(
-            u32::try_from(points.len()).is_ok(),
-            "atom indices are u32: at most u32::MAX points"
-        );
+        assert_valid_points(points);
         Self {
             points: points.to_vec(),
         }
@@ -43,8 +46,7 @@ impl SpatialIndex for BruteForce {
 
     fn radius_query(&self, q: Point3, r: f32, out: &mut Vec<u32>, stats: &mut QueryStats) {
         out.clear();
-        // Negative or NaN radius: nothing can match, so do no work.
-        if r.is_nan() || r < 0.0 {
+        if is_invalid_radius_query(q, r) {
             return;
         }
         let r_sq = r * r;
