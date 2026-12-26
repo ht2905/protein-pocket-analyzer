@@ -28,7 +28,13 @@ impl Dsu {
     }
 
     /// Finds the representative root of `x` with iterative path compression.
+    /// Panics if `x >= n`.
     pub fn find(&mut self, x: u32) -> u32 {
+        assert!(
+            (x as usize) < self.parent.len(),
+            "Dsu::find: index {x} out of bounds for len {}",
+            self.parent.len()
+        );
         let mut root = x;
         while self.parent[root as usize] != root {
             root = self.parent[root as usize];
@@ -98,6 +104,20 @@ pub fn build_contact_graph(
             },
         );
     }
+    if contact_radius.is_nan() || contact_radius < 0.0 {
+        return (
+            Vec::new(),
+            ContactGraphSummary {
+                num_atoms: n,
+                num_edges: 0,
+                avg_degree: 0.0,
+                max_degree: 0,
+                num_components: n,
+                component_sizes: vec![1; n],
+                query_stats: QueryStats::default(),
+            },
+        );
+    }
 
     let mut dsu = Dsu::new(n);
     let mut edges = Vec::new();
@@ -109,6 +129,10 @@ pub fn build_contact_graph(
         let u = i as u32;
         index.radius_query(p, contact_radius, &mut buf, &mut query_stats);
         for &v in &buf {
+            assert!(
+                (v as usize) < n,
+                "build_contact_graph: index returned atom id {v} >= points.len() ({n})"
+            );
             if v > u {
                 edges.push((u, v));
                 degrees[i] += 1;

@@ -6,6 +6,7 @@
 //! indices come from the algorithm and not from a growing neighbor count.
 
 use crate::point::Point3;
+use crate::trace::Aabb;
 
 /// Atoms per cubic Angstrom, roughly protein density.
 pub const DENSITY: f32 = 0.1;
@@ -34,8 +35,12 @@ impl Rng {
         self.0
     }
 
-    /// Uniform in [lo, hi).
+    /// Uniform in [lo, hi). Panics unless `lo` and `hi` are finite with `lo <= hi`.
     pub fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        assert!(
+            lo.is_finite() && hi.is_finite() && lo <= hi,
+            "Rng::range requires finite bounds with lo <= hi, got [{lo}, {hi})"
+        );
         let u = (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
         lo + u * (hi - lo)
     }
@@ -111,14 +116,10 @@ pub fn needle_points(n: usize, rng: &mut Rng) -> Vec<Point3> {
 /// dense regions of clustered data, where empty-space queries would understate
 /// the work. Empty `points` gives origin queries.
 pub fn random_queries(points: &[Point3], count: usize, rng: &mut Rng) -> Vec<Point3> {
-    if points.is_empty() {
+    let Some(aabb) = Aabb::try_of_points(points.iter().copied()) else {
         return vec![Point3::default(); count];
-    }
-    let (mut lo, mut hi) = (points[0], points[0]);
-    for p in points {
-        lo = Point3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
-        hi = Point3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
-    }
+    };
+    let (lo, hi) = (aabb.lo, aabb.hi);
     (0..count)
         .map(|i| {
             if i % 2 == 0 {
@@ -134,9 +135,4 @@ pub fn random_queries(points: &[Point3], count: usize, rng: &mut Rng) -> Vec<Poi
             }
         })
         .collect()
-}
-
-/// `count` radii uniform in [lo, hi).
-pub fn random_radii(count: usize, lo: f32, hi: f32, rng: &mut Rng) -> Vec<f32> {
-    (0..count).map(|_| rng.range(lo, hi)).collect()
 }

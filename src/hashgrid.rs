@@ -10,9 +10,10 @@
 //! never change.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::grid::DEFAULT_CELL_SIZE;
-use crate::index::{QueryStats, SpatialIndex};
+use crate::index::{QueryStats, SpatialIndex, is_invalid_radius_query};
 use crate::point::Point3;
 use crate::trace::{Aabb, NoTrace, SearchTrace, TracedQuery, Tracer};
 
@@ -25,6 +26,36 @@ pub trait DynamicIndex: SpatialIndex {
 }
 
 type Cell = (i32, i32, i32);
+
+/// Lightweight non-cryptographic hasher for 3D integer cell keys `(i32, i32, i32)`.
+/// Replaces SipHash-1-3 with integer mixing + Murmur3 finalizer (zero dependencies).
+#[derive(Default)]
+struct CellHasher(u64);
+
+impl Hasher for CellHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+
+    #[inline]
+    fn write_i32(&mut self, i: i32) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u32 as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 33;
+        x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        x ^= x >> 33;
+        x
+    }
+}
+
+type CellMap = HashMap<Cell, Vec<u32>, BuildHasherDefault<CellHasher>>;
 
 /// Largest |cell coordinate| accepted. Far below `i32::MAX`, so the query
 /// range `q +/- r` (clamped to this limit) and its arithmetic cannot overflow.
@@ -43,7 +74,7 @@ pub struct HashGrid {
     points: Vec<Option<Point3>>,
     /// Ids of free slots, reused LIFO.
     free: Vec<u32>,
-    cells: HashMap<Cell, Vec<u32>>,
+    cells: CellMap,
     cell_size: f32,
     inv_cell_size: f32,
 }
@@ -58,7 +89,7 @@ impl HashGrid {
         Self {
             points: Vec::new(),
             free: Vec::new(),
-            cells: HashMap::new(),
+            cells: CellMap::default(),
             cell_size,
             inv_cell_size: 1.0 / cell_size,
         }
@@ -66,10 +97,22 @@ impl HashGrid {
 
     /// Grid containing `points`; point `i` gets id `i`. Panics like `insert`.
     pub fn from_points(points: &[Point3], cell_size: f32) -> Self {
+        assert!(
+            u32::try_from(points.len()).is_ok(),
+            "atom indices are u32: at most u32::MAX points"
+        );
         let mut g = Self::new(cell_size);
         g.points.reserve(points.len());
-        for &p in points {
-            g.insert(p);
+        for (i, &p) in points.iter().enumerate() {
+            let cell = g.cell_of(p).unwrap_or_else(|| {
+                panic!(
+                    "HashGrid::insert: point {p:?} is non-finite or its cell index \
+                     exceeds +/-2^30 at cell_size {}",
+                    g.cell_size
+                )
+            });
+            g.points.push(Some(p));
+            g.cells.entry(cell).or_default().push(i as u32);
         }
         g
     }
@@ -282,12 +325,11 @@ impl HashGrid {
         tracer: &mut T,
     ) {
         out.clear();
-        // Negative or NaN radius: nothing can match, so do no work.
-        if r.is_nan() || r < 0.0 || self.cells.is_empty() {
+        if is_invalid_radius_query(q, r) || self.cells.is_empty() {
             return;
         }
         let r_sq = r * r;
-        let qc = [q.x, q.y, q.z];
+        let qc = q.to_array();
         // Widen the range by the rounding slack of the cell assignment.
         let slack = 1e-5 * (self.cell_size + r + qc.iter().fold(0.0f32, |m, v| m.max(v.abs())));
         let lo = qc.map(|v| self.axis_cell_clamped(v - r - slack));

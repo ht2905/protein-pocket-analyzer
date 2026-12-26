@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::brute::BruteForce;
+use crate::contact_graph::build_contact_graph;
 use crate::datagen::{Rng, clustered_points, needle_points, random_queries, uniform_points};
 use crate::dynamic_kdtree::{DEFAULT_REBUILD_RATIO, DynamicKdTree};
 use crate::grid::UniformGrid;
@@ -72,15 +73,60 @@ pub struct Dataset {
 
 /// Median of `v` (upper median for even length). Sorts `v`. Panics if empty.
 pub fn median(v: &mut [f64]) -> f64 {
+    assert!(!v.is_empty(), "median requires a non-empty slice");
     v.sort_by(|a, b| a.total_cmp(b));
     v[v.len() / 2]
 }
 
 /// Nearest-rank percentile `p` in (0, 100] of an ascending slice:
 /// the smallest value with at least p% of the samples at or below it.
+/// Panics if `sorted` is empty or `p` is outside `(0, 100]`.
 pub fn percentile_sorted(sorted: &[f64], p: f64) -> f64 {
+    assert!(
+        !sorted.is_empty(),
+        "percentile_sorted requires a non-empty slice"
+    );
+    assert!(
+        p.is_finite() && p > 0.0 && p <= 100.0,
+        "percentile p must be finite and in (0, 100], got {p}"
+    );
     let rank = ((p / 100.0) * sorted.len() as f64).ceil() as usize;
     sorted[rank.clamp(1, sorted.len()) - 1]
+}
+
+/// Calibrated per-query median and p95 latency in microseconds.
+fn time_per_query<F>(queries: &[Point3], mut run_one: F) -> (String, String)
+where
+    F: FnMut(Point3),
+{
+    if queries.is_empty() {
+        return (String::new(), String::new());
+    }
+    let t = Instant::now();
+    for &q in queries {
+        run_one(black_box(q));
+    }
+    let mean_us = t.elapsed().as_secs_f64() * 1e6 / queries.len() as f64;
+    let inner = (TARGET_SAMPLE_US / mean_us.max(1e-3))
+        .ceil()
+        .clamp(1.0, MAX_INNER) as usize;
+
+    let mut samples = vec![Vec::with_capacity(REPEATS); queries.len()];
+    for _ in 0..REPEATS {
+        for (s, &q) in samples.iter_mut().zip(queries) {
+            let t = Instant::now();
+            for _ in 0..inner {
+                run_one(black_box(q));
+            }
+            s.push(t.elapsed().as_secs_f64() * 1e6 / inner as f64);
+        }
+    }
+    let mut per_query: Vec<f64> = samples.iter_mut().map(|s| median(s)).collect();
+    per_query.sort_by(|a, b| a.total_cmp(b));
+    (
+        format!("{:.4}", percentile_sorted(&per_query, 50.0)),
+        format!("{:.4}", percentile_sorted(&per_query, 95.0)),
+    )
 }
 
 /// FNV-1a, used to derive a distinct seed per dataset name.
@@ -144,6 +190,14 @@ where
     B: Fn(&[Point3]) -> I,
     F: Fn(&I) -> (usize, String),
 {
+    assert_eq!(
+        oracle.len(),
+        ds.queries.len(),
+        "oracle length ({}) must match queries ({})",
+        oracle.len(),
+        ds.queries.len()
+    );
+    assert!(!run.note.contains(','), "note must not contain commas");
     let nq = ds.queries.len().max(1) as f64;
 
     // 1. Correctness and work (also warms caches and the output buffer).
@@ -183,38 +237,13 @@ where
     }
     let idx = idx.expect("REPEATS > 0");
 
-    // 3. Per-query latency. A single sub-microsecond query is below the timer
-    //    resolution (100 ns on Windows), so each sample times `inner`
-    //    back-to-back runs of the same query and divides; `inner` is chosen
-    //    from a calibration pass so one sample lasts about TARGET_SAMPLE_US.
-    let (q_med, q_p95) = if run.time_queries && !ds.queries.is_empty() {
+    // 3. Per-query latency.
+    let (q_med, q_p95) = if run.time_queries {
         let mut scratch = QueryStats::default();
-        let t = Instant::now();
-        for &q in &ds.queries {
-            idx.radius_query(black_box(q), r, &mut out, &mut scratch);
-        }
-        let mean_us = t.elapsed().as_secs_f64() * 1e6 / nq;
-        let inner = (TARGET_SAMPLE_US / mean_us.max(1e-3))
-            .ceil()
-            .clamp(1.0, MAX_INNER) as usize;
-
-        let mut samples = vec![Vec::with_capacity(REPEATS); ds.queries.len()];
-        for _ in 0..REPEATS {
-            for (s, &q) in samples.iter_mut().zip(&ds.queries) {
-                let t = Instant::now();
-                for _ in 0..inner {
-                    idx.radius_query(black_box(q), r, &mut out, &mut scratch);
-                    black_box(&out);
-                }
-                s.push(t.elapsed().as_secs_f64() * 1e6 / inner as f64);
-            }
-        }
-        let mut per_query: Vec<f64> = samples.iter_mut().map(|s| median(s)).collect();
-        per_query.sort_by(|a, b| a.total_cmp(b));
-        (
-            format!("{:.4}", percentile_sorted(&per_query, 50.0)),
-            format!("{:.4}", percentile_sorted(&per_query, 95.0)),
-        )
+        time_per_query(&ds.queries, |q| {
+            idx.radius_query(q, r, &mut out, &mut scratch);
+            black_box(&out);
+        })
     } else {
         (String::new(), String::new())
     };
@@ -300,13 +329,6 @@ pub fn protein(label: &str, file: &str, num_queries: usize) -> Option<Dataset> {
 // Index configurations
 // ---------------------------------------------------------------------------
 
-pub fn policy_name(p: SplitPolicy) -> &'static str {
-    match p {
-        SplitPolicy::Cyclic => "Cyclic",
-        SplitPolicy::LongestSpread => "LongestSpread",
-    }
-}
-
 /// `cell` is the actual edge (UniformGrid may enlarge it to cap the cell
 /// count), `ratio` the requested edge / radius.
 fn grid_params(cell: f32, ratio: f32) -> String {
@@ -314,11 +336,7 @@ fn grid_params(cell: f32, ratio: f32) -> String {
 }
 
 fn kd_params(c: KdTreeConfig) -> String {
-    format!(
-        "split={};leaf={}",
-        policy_name(c.split_policy),
-        c.leaf_capacity
-    )
+    format!("split={};leaf={}", c.split_policy.name(), c.leaf_capacity)
 }
 
 fn run(index: &str) -> Run<'_> {
@@ -576,6 +594,11 @@ pub type Mix = (u32, u32, u32);
 /// drawn by `random_queries` (half uniform in the box, half near atoms), so
 /// clustered data stays clustered.
 pub fn gen_ops(points: &[Point3], ops: usize, mix: Mix, rng: &mut Rng) -> Vec<Op> {
+    assert_eq!(
+        mix.0 + mix.1 + mix.2,
+        100,
+        "operation mix {mix:?} must sum to 100%"
+    );
     let new_pts = random_queries(points, ops, rng);
     let queries = random_queries(points, ops, rng);
     let mut live: Vec<u32> = (0..points.len() as u32).collect();
@@ -805,6 +828,247 @@ pub fn suite_dynamic(cfg: Config) -> String {
     to_csv(DYNAMIC_HEADER, rows)
 }
 
+// ---------------------------------------------------------------------------
+// Exact k-NN suite
+// ---------------------------------------------------------------------------
+
+/// Header of knn.csv.
+pub const KNN_HEADER: &str = "dataset,distribution,n,k,index,params,build_ms,\
+query_us_median,query_us_p95,dist_sq_calls,nodes_visited,memory_bytes,matches_brute";
+
+fn measure_knn<I, B, Q, F>(
+    ds: &Dataset,
+    k: usize,
+    oracle: &[Vec<u32>],
+    index_name: &str,
+    build: B,
+    query: Q,
+    info: F,
+) -> String
+where
+    B: Fn(&[Point3]) -> I,
+    Q: Fn(&I, Point3, usize, &mut Vec<u32>, &mut QueryStats),
+    F: Fn(&I) -> (usize, String),
+{
+    assert_eq!(oracle.len(), ds.queries.len());
+    let nq = ds.queries.len().max(1) as f64;
+
+    let idx = build(&ds.points);
+    let (memory, params) = info(&idx);
+    assert!(!params.contains(','), "params must not contain commas");
+    let mut out = Vec::new();
+    let mut stats = QueryStats::default();
+    for (i, &q) in ds.queries.iter().enumerate() {
+        query(&idx, q, k, &mut out, &mut stats);
+        if out != oracle[i] {
+            panic!(
+                "k-NN MISMATCH vs BruteForce: dataset={} index={index_name} query #{i} q={q:?} k={k}",
+                ds.name
+            );
+        }
+    }
+    drop(idx);
+
+    let mut builds = Vec::with_capacity(REPEATS);
+    let mut idx = None;
+    for _ in 0..REPEATS {
+        drop(idx.take());
+        let t = Instant::now();
+        let built = black_box(build(black_box(&ds.points)));
+        builds.push(t.elapsed().as_secs_f64() * 1e3);
+        idx = Some(built);
+    }
+    let idx = idx.expect("REPEATS > 0");
+
+    let mut scratch = QueryStats::default();
+    let (q_med, q_p95) = time_per_query(&ds.queries, |q| {
+        query(&idx, q, k, &mut out, &mut scratch);
+        black_box(&out);
+    });
+
+    format!(
+        "{},{},{},{},{index_name},{params},{:.4},{q_med},{q_p95},{:.2},{:.2},{memory},true",
+        ds.name,
+        ds.distribution,
+        ds.points.len(),
+        k,
+        median(&mut builds),
+        stats.dist_sq_calls as f64 / nq,
+        stats.nodes_or_cells_visited as f64 / nq,
+    )
+}
+
+/// knn.csv: exact k-NN comparison (`BruteForce` vs `KdTree`) on synthetic and
+/// real protein datasets.
+pub fn suite_knn(cfg: Config) -> String {
+    let nq = cfg.num_queries();
+    let (datasets, ks): (Vec<Dataset>, &[usize]) = if cfg.quick {
+        let mut v = vec![synthetic("uniform", 2_000, nq)];
+        v.extend(protein("1HSG", "1HSG.pdb", nq));
+        (v, &[1, 8])
+    } else {
+        let mut v = vec![
+            synthetic("uniform", 100_000, nq),
+            synthetic("clustered", 100_000, nq),
+            synthetic("needle", 100_000, nq),
+        ];
+        for &(label, file) in &PROTEINS {
+            v.extend(protein(label, file, nq));
+        }
+        (v, &[1, 8, 16, 32])
+    };
+    let mut rows = Vec::new();
+    for ds in &datasets {
+        let brute = BruteForce::build(&ds.points);
+        let mut scratch = QueryStats::default();
+        for &k in ks {
+            eprintln!(
+                "[knn] {} {} n={} k={k}",
+                ds.name,
+                ds.distribution,
+                ds.points.len()
+            );
+            let oracle: Vec<Vec<u32>> = ds
+                .queries
+                .iter()
+                .map(|&q| {
+                    let mut out = Vec::new();
+                    brute.knn_query(q, k, &mut out, &mut scratch);
+                    out
+                })
+                .collect();
+            rows.push(measure_knn(
+                ds,
+                k,
+                &oracle,
+                "BruteForce",
+                BruteForce::build,
+                |idx, q, kk, out, s| idx.knn_query(q, kk, out, s),
+                |_| (0, "-".into()),
+            ));
+            rows.push(measure_knn(
+                ds,
+                k,
+                &oracle,
+                "KdTree",
+                KdTree::build,
+                |idx, q, kk, out, s| idx.knn_query(q, kk, out, s),
+                |t| (t.memory_bytes(), kd_params(t.config())),
+            ));
+        }
+    }
+    to_csv(KNN_HEADER, rows)
+}
+
+// ---------------------------------------------------------------------------
+// Protein contact graph & DSU suite
+// ---------------------------------------------------------------------------
+
+/// Header of contact_graph.csv.
+pub const CONTACT_HEADER: &str = "dataset,n,contact_radius,index,params,build_ms,query_ms,\
+num_edges,avg_degree,max_degree,num_components,largest_component,dist_sq_calls,nodes_visited,matches_brute";
+
+/// Default non-covalent contact cutoff (Angstroms).
+pub const CONTACT_RADIUS: f32 = 4.0;
+
+/// Real protein ladder for contact-graph benchmarks (includes elongated `1C1G`).
+pub const CONTACT_PROTEINS: [(&str, &str); 5] = [
+    ("1HSG", "1HSG.pdb"),
+    ("4HHB", "4HHB.pdb"),
+    ("1C1G", "1C1G.pdb"),
+    ("1AON", "1AON.pdb"),
+    ("4V5D", "4V5D.cif.gz"),
+];
+
+/// contact_graph.csv: all-pairs contact graph construction + Union-Find
+/// connected-component summary on real proteins at `CONTACT_RADIUS`.
+pub fn suite_contact(cfg: Config) -> String {
+    let proteins: &[(&str, &str)] = if cfg.quick {
+        &CONTACT_PROTEINS[..1]
+    } else {
+        &CONTACT_PROTEINS
+    };
+    let r = CONTACT_RADIUS;
+    let mut rows = Vec::new();
+    for &(label, file) in proteins {
+        let Some(ds) = protein(label, file, 0) else {
+            continue;
+        };
+        eprintln!("[contact] {label} n={} r={r}", ds.points.len());
+
+        let measure_cg = |name: &str, params: String, idx: &dyn SpatialIndex, build_ms: f64| {
+            let t = Instant::now();
+            let (edges, sum) = build_contact_graph(&ds.points, idx, r);
+            let query_ms = t.elapsed().as_secs_f64() * 1e3;
+            let row = format!(
+                "{label},{},{r},{name},{params},{build_ms:.4},{query_ms:.4},{},{:.3},{},{},{},{},{},true",
+                sum.num_atoms,
+                sum.num_edges,
+                sum.avg_degree,
+                sum.max_degree,
+                sum.num_components,
+                sum.component_sizes.first().copied().unwrap_or(0),
+                sum.query_stats.dist_sq_calls,
+                sum.query_stats.nodes_or_cells_visited,
+            );
+            (edges, sum.component_sizes, row)
+        };
+
+        let t = Instant::now();
+        let ug = UniformGrid::with_cell_size(&ds.points, r);
+        let ug_build = t.elapsed().as_secs_f64() * 1e3;
+        let (ug_edges, ug_comps, ug_row) = measure_cg(
+            "UniformGrid",
+            grid_params(ug.cell_size(), 1.0),
+            &ug,
+            ug_build,
+        );
+
+        let t = Instant::now();
+        let hg = HashGrid::from_points(&ds.points, r);
+        let hg_build = t.elapsed().as_secs_f64() * 1e3;
+        let (hg_edges, hg_comps, hg_row) =
+            measure_cg("HashGrid", grid_params(hg.cell_size(), 1.0), &hg, hg_build);
+
+        let t = Instant::now();
+        let kd = KdTree::build(&ds.points);
+        let kd_build = t.elapsed().as_secs_f64() * 1e3;
+        let (kd_edges, kd_comps, kd_row) =
+            measure_cg("KdTree", kd_params(kd.config()), &kd, kd_build);
+
+        assert_eq!(
+            hg_edges, ug_edges,
+            "HashGrid contact edge mismatch on {label}"
+        );
+        assert_eq!(hg_comps, ug_comps, "HashGrid component mismatch on {label}");
+        assert_eq!(
+            kd_edges, ug_edges,
+            "KdTree contact edge mismatch on {label}"
+        );
+        assert_eq!(kd_comps, ug_comps, "KdTree component mismatch on {label}");
+
+        if ds.points.len() <= 10_000 {
+            let t = Instant::now();
+            let bf = BruteForce::build(&ds.points);
+            let bf_build = t.elapsed().as_secs_f64() * 1e3;
+            let (bf_edges, bf_comps, bf_row) = measure_cg("BruteForce", "-".into(), &bf, bf_build);
+            assert_eq!(
+                bf_edges, ug_edges,
+                "BruteForce contact edge mismatch on {label}"
+            );
+            assert_eq!(
+                bf_comps, ug_comps,
+                "BruteForce component mismatch on {label}"
+            );
+            rows.push(bf_row);
+        }
+        rows.push(ug_row);
+        rows.push(hg_row);
+        rows.push(kd_row);
+    }
+    to_csv(CONTACT_HEADER, rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -818,6 +1082,45 @@ mod tests {
         assert_eq!(percentile_sorted(&v, 95.0), 19.0);
         assert_eq!(percentile_sorted(&v, 100.0), 20.0);
         assert_eq!(percentile_sorted(&[7.0], 95.0), 7.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "non-empty")]
+    fn median_empty_panics() {
+        median(&mut []);
+    }
+
+    #[test]
+    #[should_panic(expected = "percentile p")]
+    fn percentile_out_of_range_panics() {
+        percentile_sorted(&[1.0, 2.0], 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "sum to 100")]
+    fn gen_ops_invalid_mix_panics() {
+        let ds = synthetic("uniform", 10, 0);
+        gen_ops(&ds.points, 10, (50, 25, 30), &mut Rng::new(1));
+    }
+
+    #[test]
+    #[should_panic(expected = "MISMATCH vs BruteForce")]
+    fn measure_catches_wrong_index() {
+        struct Broken(BruteForce);
+        impl SpatialIndex for Broken {
+            fn build(points: &[Point3]) -> Self {
+                Broken(BruteForce::build(points))
+            }
+            fn radius_query(&self, q: Point3, r: f32, out: &mut Vec<u32>, stats: &mut QueryStats) {
+                self.0.radius_query(q, r, out, stats);
+                out.pop();
+            }
+        }
+        let ds = synthetic("uniform", 300, 20);
+        let oracle = oracle_answers(&ds, 8.0);
+        measure(&ds, 8.0, &oracle, run("Broken"), Broken::build, |_| {
+            (0, "-".into())
+        });
     }
 
     #[test]
@@ -875,6 +1178,27 @@ mod tests {
         assert_eq!(rows.len(), 2 * MIXES.len() * 2);
         for row in rows {
             assert_eq!(row.split(',').count(), cols, "{row}");
+        }
+    }
+
+    #[test]
+    fn knn_and_contact_quick_suites_match_headers() {
+        let knn_csv = suite_knn(Config { quick: true });
+        let mut knn_lines = knn_csv.lines();
+        assert_eq!(knn_lines.next(), Some(KNN_HEADER));
+        let knn_cols = KNN_HEADER.split(',').count();
+        let knn_rows: Vec<&str> = knn_lines.collect();
+        assert!(!knn_rows.is_empty());
+        for row in knn_rows {
+            assert_eq!(row.split(',').count(), knn_cols, "{row}");
+        }
+
+        let cg_csv = suite_contact(Config { quick: true });
+        let mut cg_lines = cg_csv.lines();
+        assert_eq!(cg_lines.next(), Some(CONTACT_HEADER));
+        let cg_cols = CONTACT_HEADER.split(',').count();
+        for row in cg_lines {
+            assert_eq!(row.split(',').count(), cg_cols, "{row}");
         }
     }
 
