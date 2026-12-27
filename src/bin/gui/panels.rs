@@ -7,8 +7,8 @@ use protein_pocket_analyzer::SplitPolicy;
 
 use crate::canvas::trace_counters;
 use crate::engine::{
-    Engine, IndexKind, QUERY_REPEATS, QueryMode, RunResult, SyntheticKind, Verdict, verdict,
-    work_ratio,
+    CompareRow, Engine, IndexKind, QUERY_REPEATS, QueryMode, RunResult, SyntheticKind, Verdict,
+    verdict, work_ratio,
 };
 use crate::view::Camera;
 use crate::{App, DATA_DIR, DIFF_RED, fmt_point};
@@ -394,6 +394,12 @@ impl App {
                     }
                 });
             });
+        if let Some(note) = break_even_note(&self.compare) {
+            ui.small(note);
+        }
+        ui.small(
+            "Typical queries/build: 1 (one-shot), 200–10,000 (benchmarking/pocket scanning), 10³–10⁶ (docking).",
+        );
         ui.small(format!(
             "query time: median of {QUERY_REPEATS} runs. Hover headers for details."
         ));
@@ -511,6 +517,40 @@ impl App {
             }
         });
     }
+}
+
+fn break_even_note(rows: &[CompareRow]) -> Option<String> {
+    let find = |kind: IndexKind| rows.iter().find(|r| r.result.kind == kind).map(|r| &r.result);
+    let (kd, ug) = (find(IndexKind::KdTree)?, find(IndexKind::UniformGrid)?);
+    let (kd_b, ug_b) = (kd.build_time.as_secs_f64(), ug.build_time.as_secs_f64());
+    let (kd_q, ug_q) = (kd.query_time.as_secs_f64(), ug.query_time.as_secs_f64());
+    let (fast_q, fast_b) = if kd_q < ug_q && kd_b > ug_b {
+        (kd, ug)
+    } else if ug_q < kd_q && ug_b > kd_b {
+        (ug, kd)
+    } else if kd_q <= ug_q && kd_b <= ug_b && (kd_q < ug_q || kd_b < ug_b) {
+        return Some(format!(
+            "{} dominates {} on both build and query time.",
+            kd.kind.name(),
+            ug.kind.name()
+        ));
+    } else if ug_q <= kd_q && ug_b <= kd_b && (ug_q < kd_q || ug_b < kd_b) {
+        return Some(format!(
+            "{} dominates {} on both build and query time.",
+            ug.kind.name(),
+            kd.kind.name()
+        ));
+    } else {
+        return None;
+    };
+    let build_diff = fast_q.build_time.as_secs_f64() - fast_b.build_time.as_secs_f64();
+    let query_diff = fast_b.query_time.as_secs_f64() - fast_q.query_time.as_secs_f64();
+    let q = (build_diff / query_diff).ceil() as u64;
+    Some(format!(
+        "Break-even: {} beats {} in total time after {q} queries.",
+        fast_q.kind.name(),
+        fast_b.kind.name()
+    ))
 }
 
 fn fmt_dur(d: Duration) -> String {
