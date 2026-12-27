@@ -16,8 +16,7 @@ use crate::contact_graph::build_contact_graph;
 use crate::datagen::{Rng, clustered_points, needle_points, random_queries, uniform_points};
 use crate::dynamic_kdtree::{DEFAULT_REBUILD_RATIO, DynamicKdTree};
 use crate::grid::UniformGrid;
-use crate::hashgrid::{DynamicIndex, HashGrid};
-use crate::index::{QueryStats, SpatialIndex};
+use crate::index::{DynamicIndex, QueryStats, SpatialIndex};
 use crate::kdtree::{KdTree, KdTreeConfig, SplitPolicy};
 use crate::pdb::{load_structure, positions};
 use crate::point::{Point3, dist_sq};
@@ -173,10 +172,9 @@ pub struct Run<'a> {
 ///
 /// `info` returns `(memory_bytes, params)` of a built index. `memory_bytes` is
 /// the index's own `memory_bytes()` estimate: heap structures only (vector
-/// lengths or capacities times element size; for HashGrid also the hash map
-/// table). The point copy that every index holds is excluded, so BruteForce
-/// reports 0. HashGrid and DynamicKdTree have no outside copy and count their
-/// owned point slots. `params` must not contain commas.
+/// lengths times element size). The point copy that every index holds is
+/// excluded, so BruteForce reports 0. DynamicKdTree has no outside copy and
+/// counts its owned point slots. `params` must not contain commas.
 pub fn measure<I, B, F>(
     ds: &Dataset,
     r: f32,
@@ -210,6 +208,7 @@ where
     for (i, &q) in ds.queries.iter().enumerate() {
         idx.radius_query(q, r, &mut out, &mut stats);
         hits += out.len() as u64;
+        out.sort_unstable(); // untimed; the oracle is ascending
         if out != oracle[i] {
             panic!(
                 "MISMATCH vs BruteForce: dataset={} dist={} n={} index={} params={params} \
@@ -358,17 +357,6 @@ fn uniform_grid_row(ds: &Dataset, r: f32, oracle: &[Vec<u32>], ratio: f32) -> St
     )
 }
 
-fn hash_grid_row(ds: &Dataset, r: f32, oracle: &[Vec<u32>], ratio: f32) -> String {
-    measure(
-        ds,
-        r,
-        oracle,
-        run("HashGrid"),
-        |p| HashGrid::from_points(p, ratio * r),
-        |g| (g.memory_bytes(), grid_params(g.cell_size(), ratio)),
-    )
-}
-
 fn kdtree_row(ds: &Dataset, r: f32, oracle: &[Vec<u32>], config: KdTreeConfig) -> String {
     measure(
         ds,
@@ -380,7 +368,7 @@ fn kdtree_row(ds: &Dataset, r: f32, oracle: &[Vec<u32>], config: KdTreeConfig) -
     )
 }
 
-/// The baseline comparison: BruteForce, both grids with cell = r, and the
+/// The baseline comparison: BruteForce, UniformGrid with cell = r, and the
 /// default KdTree, on one (dataset, radius).
 fn standard_rows(ds: &Dataset, r: f32, rows: &mut Vec<String>) {
     let oracle = oracle_answers(ds, r);
@@ -399,7 +387,6 @@ fn standard_rows(ds: &Dataset, r: f32, rows: &mut Vec<String>) {
         |_| (0, "-".into()),
     ));
     rows.push(uniform_grid_row(ds, r, &oracle, 1.0));
-    rows.push(hash_grid_row(ds, r, &oracle, 1.0));
     rows.push(kdtree_row(ds, r, &oracle, KdTreeConfig::default()));
 }
 
@@ -503,7 +490,6 @@ pub fn suite_grid(cfg: Config) -> String {
             let oracle = oracle_answers(ds, r);
             for ratio in CELL_RATIOS {
                 rows.push(uniform_grid_row(ds, r, &oracle, ratio));
-                rows.push(hash_grid_row(ds, r, &oracle, ratio));
             }
         }
     }
@@ -564,13 +550,12 @@ pub fn suite_kdtree(cfg: Config) -> String {
 ///   beforehand, untimed); `amortized_us_per_op = total_ms * 1000 / ops`.
 /// - `insert_us`, `delete_us`, `query_us`: mean per op kind from a separate
 ///   pass that times each op alone.
-/// - `rebuilds`: full rebuilds during the sequence (DynamicKdTree; HashGrid
-///   never rebuilds, its updates are local, so 0).
+/// - `rebuilds`: full rebuilds during the sequence.
 /// - `dist_sq_calls`: mean per query op. `final_n`, `memory_bytes`: after the
 ///   sequence.
 pub const DYNAMIC_HEADER: &str = "dataset,distribution,n0,ops,mix,radius,index,params,total_ms,amortized_us_per_op,insert_us,delete_us,query_us,rebuilds,dist_sq_calls,final_n,memory_bytes,matches_brute";
 
-/// One operation with every random choice already made, so both indices see
+/// One operation with every random choice already made, so every repeat sees
 /// the identical sequence.
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
@@ -588,7 +573,7 @@ pub type Mix = (u32, u32, u32);
 
 /// Generates `ops` operations on an index that starts with ids `0..n0`.
 ///
-/// Both dynamic indices reuse freed ids LIFO (a stack), which is simulated
+/// Dynamic indices reuse freed ids LIFO (a stack), which is simulated
 /// here to know the id of each insert. A delete picks a uniformly random live
 /// id; with no live atoms it becomes an insert. Inserted and query points are
 /// drawn by `random_queries` (half uniform in the box, half near atoms), so
@@ -633,18 +618,6 @@ pub trait DynamicWorkload: DynamicIndex {
     fn live_len(&self) -> usize;
     fn rebuilds(&self) -> u64;
     fn heap_bytes(&self) -> usize;
-}
-
-impl DynamicWorkload for HashGrid {
-    fn live_len(&self) -> usize {
-        self.len()
-    }
-    fn rebuilds(&self) -> u64 {
-        0
-    }
-    fn heap_bytes(&self) -> usize {
-        self.memory_bytes()
-    }
 }
 
 impl DynamicWorkload for DynamicKdTree {
@@ -739,6 +712,7 @@ where
                 Op::Query(q) => {
                     idx.radius_query(q, r, &mut out, &mut stats);
                     time[2] += t.elapsed().as_secs_f64();
+                    out.sort_unstable(); // untimed; `want` is ascending
                     want.clear();
                     want.extend(shadow.iter().enumerate().filter_map(|(id, p)| {
                         p.filter(|&p| dist_sq(p, q) <= r_sq).map(|_| id as u32)
@@ -780,11 +754,11 @@ where
 /// query-heavy.
 pub const MIXES: [Mix; 2] = [(50, 25, 25), (10, 10, 80)];
 
-/// Query radius of the dynamic suite (A); the HashGrid cell edge equals it.
+/// Query radius of the dynamic suite (A).
 pub const DYNAMIC_RADIUS: f32 = 8.0;
 
-/// dynamic.csv: HashGrid (O(1) local updates) vs DynamicKdTree (pending
-/// buffer + tombstones + periodic O(n log n) rebuilds) on mixed sequences.
+/// dynamic.csv: DynamicKdTree (pending buffer + tombstones + periodic
+/// O(n log n) rebuilds) on mixed insert/delete/query sequences.
 pub fn suite_dynamic(cfg: Config) -> String {
     let (sizes, ops): (&[usize], usize) = if cfg.quick {
         (&[1_000], 1_000)
@@ -796,7 +770,6 @@ pub fn suite_dynamic(cfg: Config) -> String {
         "{};rebuild_ratio={DEFAULT_REBUILD_RATIO}",
         kd_params(KdTreeConfig::default())
     );
-    let cell_params = format!("cell={r:.3}");
     let mut rows = Vec::new();
     for dist in ["uniform", "clustered"] {
         for &n0 in sizes {
@@ -809,9 +782,6 @@ pub fn suite_dynamic(cfg: Config) -> String {
                     "{},{dist},{n0},{ops},{}/{}/{},{r}",
                     ds.name, mix.0, mix.1, mix.2
                 );
-                let hg = measure_dynamic(&ds.points, &seq, r, "HashGrid", &cell_params, |p| {
-                    HashGrid::from_points(p, r)
-                });
                 let dk = measure_dynamic(
                     &ds.points,
                     &seq,
@@ -820,7 +790,6 @@ pub fn suite_dynamic(cfg: Config) -> String {
                     &kd_params,
                     DynamicKdTree::from_points,
                 );
-                rows.push(format!("{prefix},{hg}"));
                 rows.push(format!("{prefix},{dk}"));
             }
         }
@@ -998,8 +967,9 @@ pub fn suite_contact(cfg: Config) -> String {
 
         let measure_cg = |name: &str, params: String, idx: &dyn SpatialIndex, build_ms: f64| {
             let t = Instant::now();
-            let (edges, sum) = build_contact_graph(&ds.points, idx, r);
+            let (mut edges, sum) = build_contact_graph(&ds.points, idx, r);
             let query_ms = t.elapsed().as_secs_f64() * 1e3;
+            edges.sort_unstable(); // untimed; hit order is index-specific
             let row = format!(
                 "{label},{},{r},{name},{params},{build_ms:.4},{query_ms:.4},{},{:.3},{},{},{},{},{},true",
                 sum.num_atoms,
@@ -1025,22 +995,11 @@ pub fn suite_contact(cfg: Config) -> String {
         );
 
         let t = Instant::now();
-        let hg = HashGrid::from_points(&ds.points, r);
-        let hg_build = t.elapsed().as_secs_f64() * 1e3;
-        let (hg_edges, hg_comps, hg_row) =
-            measure_cg("HashGrid", grid_params(hg.cell_size(), 1.0), &hg, hg_build);
-
-        let t = Instant::now();
         let kd = KdTree::build(&ds.points);
         let kd_build = t.elapsed().as_secs_f64() * 1e3;
         let (kd_edges, kd_comps, kd_row) =
             measure_cg("KdTree", kd_params(kd.config()), &kd, kd_build);
 
-        assert_eq!(
-            hg_edges, ug_edges,
-            "HashGrid contact edge mismatch on {label}"
-        );
-        assert_eq!(hg_comps, ug_comps, "HashGrid component mismatch on {label}");
         assert_eq!(
             kd_edges, ug_edges,
             "KdTree contact edge mismatch on {label}"
@@ -1063,7 +1022,6 @@ pub fn suite_contact(cfg: Config) -> String {
             rows.push(bf_row);
         }
         rows.push(ug_row);
-        rows.push(hg_row);
         rows.push(kd_row);
     }
     to_csv(CONTACT_HEADER, rows)
@@ -1144,7 +1102,7 @@ mod tests {
         let mut rows = Vec::new();
         standard_rows(&ds, 4.0, &mut rows);
         let cols = STATIC_HEADER.split(',').count();
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 3);
         for row in &rows {
             assert_eq!(row.split(',').count(), cols, "{row}");
         }
@@ -1175,7 +1133,7 @@ mod tests {
         assert_eq!(lines.next(), Some(DYNAMIC_HEADER));
         let cols = DYNAMIC_HEADER.split(',').count();
         let rows: Vec<&str> = lines.collect();
-        assert_eq!(rows.len(), 2 * MIXES.len() * 2);
+        assert_eq!(rows.len(), 2 * MIXES.len());
         for row in rows {
             assert_eq!(row.split(',').count(), cols, "{row}");
         }

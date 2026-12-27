@@ -478,7 +478,7 @@ fn pruned_depths(t: &TraceRun, levels: u32) -> Option<std::ops::RangeInclusive<u
 fn trace_unit(kind: IndexKind) -> &'static str {
     match kind {
         IndexKind::BruteForce => "atoms",
-        IndexKind::UniformGrid | IndexKind::HashGrid => "cells",
+        IndexKind::UniformGrid => "cells",
         IndexKind::KdTree => "leaves",
         IndexKind::DynamicKdTree => "leaves (+ pending buffer)",
     }

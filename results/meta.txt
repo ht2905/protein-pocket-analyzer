@@ -1,0 +1,17 @@
+cpu: AMD Ryzen AI 7 H 450 w/ Radeon 860M
+logical_cores: 16
+os_arch: windows x86_64
+rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
+git_commit: c76f1aa4bfcf2e4a3263fef239ff3909f496ef55
+profile: release
+seed: 0x5eed2026be7c0001
+quick: false
+suite: all
+suite_scaling_s: 9.7
+suite_real_s: 3.0
+suite_grid_s: 1.1
+suite_kdtree_s: 2.8
+suite_dynamic_s: 4.9
+suite_knn_s: 10.1
+suite_contact_s: 0.7
+total_s: 32.3

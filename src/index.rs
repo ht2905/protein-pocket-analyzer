@@ -68,9 +68,17 @@ pub trait SpatialIndex {
         Self: Sized;
 
     /// Clears `out`, then fills it with the indices of all points `p` with
-    /// `dist(p, q) <= r`, sorted ascending. Work is added to `stats`.
+    /// `dist(p, q) <= r`, in any order. Work is added to `stats`.
     /// A negative/NaN `r` or non-finite `q` yields an empty result with no work.
     fn radius_query(&self, q: Point3, r: f32, out: &mut Vec<u32>, stats: &mut QueryStats);
+}
+
+/// A spatial index that supports updates after construction.
+pub trait DynamicIndex: SpatialIndex {
+    /// Adds a point and returns its id (a freed id is reused if one exists).
+    fn insert(&mut self, p: Point3) -> u32;
+    /// Removes the atom `id`. Returns false if `id` is out of range or already free.
+    fn remove(&mut self, id: u32) -> bool;
 }
 
 #[cfg(test)]

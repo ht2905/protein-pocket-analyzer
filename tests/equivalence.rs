@@ -4,8 +4,8 @@
 
 use protein_pocket_analyzer::datagen::{Rng, needle_points};
 use protein_pocket_analyzer::{
-    BruteForce, DynamicKdTree, HashGrid, KdTree, KdTreeConfig, Point3, QueryStats, SpatialIndex,
-    SplitPolicy, UniformGrid,
+    BruteForce, DynamicKdTree, KdTree, KdTreeConfig, Point3, QueryStats, SpatialIndex, SplitPolicy,
+    UniformGrid,
 };
 
 fn uniform(n: usize, rng: &mut Rng) -> Vec<Point3> {
@@ -57,6 +57,7 @@ fn check_equivalent<I: SpatialIndex>(
         for &r in radii {
             let mut stats = QueryStats::default();
             idx.radius_query(q, r, &mut out, &mut stats);
+            out.sort_unstable(); // the contract leaves the order open
             assert_eq!(out, oracle(points, q, r), "q={q:?} r={r}");
         }
     }
@@ -91,11 +92,6 @@ fn grid_default_cell_size_matches_oracle() {
 }
 
 #[test]
-fn hash_grid_default_matches_oracle() {
-    run_suite(&HashGrid::build);
-}
-
-#[test]
 fn dynamic_kdtree_default_matches_oracle() {
     run_suite(&DynamicKdTree::build);
 }
@@ -124,6 +120,19 @@ fn grid_matches_oracle_for_cell_sizes_around_r() {
 }
 
 #[test]
+fn grid_matches_oracle_with_negative_coordinates() {
+    let mut rng = Rng::new(42);
+    let points: Vec<Point3> = (0..1500).map(|_| rng.point(-25.0, 25.0)).collect();
+    let queries: Vec<Point3> = (0..40).map(|_| rng.point(-30.0, 30.0)).collect();
+    for r in [1.0f32, 3.0, 5.0, 8.0] {
+        for cs in [r / 2.0, r, 2.0 * r] {
+            let build = |p: &[Point3]| UniformGrid::with_cell_size(p, cs);
+            check_equivalent(&build, &points, &queries, &[r]);
+        }
+    }
+}
+
+#[test]
 fn grid_boundaries_and_exact_distance_r_are_included() {
     // Integer lattice with cell edge 1: every atom sits exactly on a cell
     // corner, and axis neighbors are at distance exactly r = 1.
@@ -139,6 +148,7 @@ fn grid_boundaries_and_exact_distance_r_are_included() {
     let center = Point3::new(2.0, 2.0, 2.0);
     let (mut out, mut stats) = (Vec::new(), QueryStats::default());
     grid.radius_query(center, 1.0, &mut out, &mut stats);
+    out.sort_unstable();
     // The center plus its six axis neighbors, all on cell boundaries.
     assert_eq!(out, oracle(&points, center, 1.0));
     assert_eq!(out.len(), 7);
@@ -146,6 +156,7 @@ fn grid_boundaries_and_exact_distance_r_are_included() {
     let two = [Point3::new(3.0, 4.0, 0.0), Point3::default()];
     let g = UniformGrid::with_cell_size(&two, 1.0);
     g.radius_query(Point3::default(), 5.0, &mut out, &mut stats);
+    out.sort_unstable();
     assert_eq!(out, vec![0, 1]);
     // And all lattice points, queried from every lattice point, match.
     check_equivalent(
@@ -213,8 +224,10 @@ fn grid_pruning_saves_work() {
     );
     for &q in &queries {
         grid.radius_query(q, r, &mut out, &mut pruned);
-        let hits = out.clone();
+        let mut hits = out.clone();
+        hits.sort_unstable();
         grid.radius_query_unpruned(q, r, &mut out, &mut unpruned);
+        out.sort_unstable();
         assert_eq!(out, hits);
         brute.radius_query(q, r, &mut out, &mut base);
         assert_eq!(out, hits);
@@ -284,6 +297,7 @@ fn kdtree_boundaries_empty_and_single() {
         },
     );
     tree.radius_query(Point3::default(), 5.0, &mut out, &mut stats);
+    out.sort_unstable();
     assert_eq!(out, vec![0, 1]);
 }
 
@@ -298,7 +312,8 @@ fn kdtree_pruning_saves_work_and_longest_spread_beats_cyclic_on_needle() {
         (Vec::new(), QueryStats::default(), QueryStats::default());
     for &q in &queries {
         tree.radius_query(q, 4.0, &mut out, &mut kd_stats);
-        let hits = out.clone();
+        let mut hits = out.clone();
+        hits.sort_unstable();
         brute.radius_query(q, 4.0, &mut out, &mut bf_stats);
         assert_eq!(out, hits);
     }
@@ -372,7 +387,6 @@ fn all_indices_reject_non_finite_points_on_build() {
         let pts = [Point3::default(), p];
         assert!(std::panic::catch_unwind(|| BruteForce::build(&pts)).is_err());
         assert!(std::panic::catch_unwind(|| UniformGrid::build(&pts)).is_err());
-        assert!(std::panic::catch_unwind(|| HashGrid::build(&pts)).is_err());
         assert!(std::panic::catch_unwind(|| KdTree::build(&pts)).is_err());
         assert!(std::panic::catch_unwind(|| DynamicKdTree::build(&pts)).is_err());
     }
@@ -387,10 +401,9 @@ fn all_indices_handle_invalid_queries_with_zero_work() {
     ];
     let bf = BruteForce::build(&pts);
     let ug = UniformGrid::build(&pts);
-    let hg = HashGrid::build(&pts);
     let kd = KdTree::build(&pts);
     let dkd = DynamicKdTree::build(&pts);
-    let indices: [&dyn SpatialIndex; 5] = [&bf, &ug, &hg, &kd, &dkd];
+    let indices: [&dyn SpatialIndex; 4] = [&bf, &ug, &kd, &dkd];
 
     let invalid_queries = [
         (Point3::new(f32::NAN, 0.0, 0.0), 10.0),
@@ -433,10 +446,9 @@ fn all_indices_return_all_points_for_infinite_radius() {
     ];
     let bf = BruteForce::build(&pts);
     let ug = UniformGrid::build(&pts);
-    let hg = HashGrid::build(&pts);
     let kd = KdTree::build(&pts);
     let dkd = DynamicKdTree::build(&pts);
-    for idx in [&bf as &dyn SpatialIndex, &ug, &hg, &kd, &dkd] {
+    for idx in [&bf as &dyn SpatialIndex, &ug, &kd, &dkd] {
         let mut out = Vec::new();
         idx.radius_query(
             Point3::default(),
@@ -444,6 +456,7 @@ fn all_indices_return_all_points_for_infinite_radius() {
             &mut out,
             &mut QueryStats::default(),
         );
+        out.sort_unstable();
         assert_eq!(out, vec![0, 1, 2]);
     }
 }

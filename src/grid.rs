@@ -16,8 +16,8 @@ const MAX_CELLS: usize = 4 * 1024 * 1024;
 
 /// Complexity (n atoms, C cells, k hits, m = atoms in the scanned cells):
 /// - build O(n + C): counting sort, no comparison sort.
-/// - query O(cells in range + m + k log k). With cell edge ~ r and roughly
-///   uniform density, m is O(1) expected, so the query is O(1 + k log k).
+/// - query O(cells in range + m + k), expected O(1 + k) with cell edge ~ r and
+///   roughly uniform density. Hits come out in cell order, not sorted by id.
 ///   Worst case O(n): clustered data in one cell, or r large against the cell
 ///   size (the cell range covers the whole grid).
 /// - space O(n + C) words.
@@ -269,9 +269,6 @@ impl UniformGrid {
                 }
             }
         }
-        // Each cell is ascending but the cells are visited in cell order, so
-        // the union is not: sort, O(k log k).
-        out.sort_unstable();
     }
 }
 

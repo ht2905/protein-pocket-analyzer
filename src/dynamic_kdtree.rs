@@ -9,12 +9,13 @@
 //!   atoms into a fresh balanced `KdTree`.
 //!
 //! External slot IDs stay stable across rebuilds and reuse freed IDs LIFO,
-//! matching [`crate::HashGrid`]'s [`DynamicIndex`] contract.
+//! matching the [`DynamicIndex`] contract.
 
 use std::mem::size_of;
 
-use crate::hashgrid::DynamicIndex;
-use crate::index::{QueryStats, SpatialIndex, assert_valid_points, is_invalid_radius_query};
+use crate::index::{
+    DynamicIndex, QueryStats, SpatialIndex, assert_valid_points, is_invalid_radius_query,
+};
 use crate::kdtree::{KdTree, KdTreeConfig};
 use crate::point::Point3;
 use crate::trace::{Aabb, NoTrace, SearchTrace, TracedQuery, Tracer};
@@ -282,7 +283,8 @@ impl TracedQuery for DynamicKdTree {
 }
 
 impl DynamicKdTree {
-    /// The query body behind `radius_query`; `T` records the trace.
+    /// The query body behind `radius_query`; `T` records the trace. Results are
+    /// unsorted: tree hits in leaf order, then hits from the pending buffer.
     fn query<T: Tracer>(
         &self,
         q: Point3,
@@ -297,9 +299,9 @@ impl DynamicKdTree {
         }
 
         if !self.tree_ids.is_empty() {
-            self.tree.query_unsorted(q, r, out, stats, tracer);
+            self.tree.query(q, r, out, stats, tracer);
             // Filter tombstones and map local tree ids -> external slot ids in place
-            // (zero temporary allocation and avoids sorting twice).
+            // (zero temporary allocation).
             let mut write = 0;
             for read in 0..out.len() {
                 let li = out[read] as usize;
@@ -330,7 +332,5 @@ impl DynamicKdTree {
                 (out.len() - hits_before) as u64,
             );
         }
-
-        out.sort_unstable();
     }
 }
