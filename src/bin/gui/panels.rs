@@ -358,8 +358,17 @@ impl App {
                         ),
                         (
                             "query",
-                            "Median of the timed runs, fastest in bold; counters come \
-                             from a single run.",
+                            &format!(
+                                "Median of {QUERY_REPEATS} timed runs, fastest in bold; \
+                                 counters come from a single run."
+                            ),
+                        ),
+                        (
+                            "wins after",
+                            "Queries needed for total time (build + Q × query) to beat \
+                             the other static index (KdTree vs UniformGrid).\n\
+                             Typical queries/build: 1 (one-shot), 200–10,000 \
+                             (benchmarking/pocket scanning), 10³–10⁶ (docking).",
                         ),
                         ("memory", "Index arrays only, except where marked *."),
                     ];
@@ -386,6 +395,11 @@ impl App {
                         } else {
                             ui.monospace(fmt_dur(r.query_time));
                         }
+                        let (be_text, be_tip) = break_even_cell(r, &self.compare);
+                        let be_label = ui.monospace(be_text);
+                        if let Some(tip) = be_tip {
+                            be_label.on_hover_text(tip);
+                        }
                         memory_label(ui, r);
                         if !row.matches_brute {
                             ui.colored_label(DIFF_RED, "MISMATCH");
@@ -394,15 +408,6 @@ impl App {
                     }
                 });
             });
-        if let Some(note) = break_even_note(&self.compare) {
-            ui.small(note);
-        }
-        ui.small(
-            "Typical queries/build: 1 (one-shot), 200–10,000 (benchmarking/pocket scanning), 10³–10⁶ (docking).",
-        );
-        ui.small(format!(
-            "query time: median of {QUERY_REPEATS} runs. Hover headers for details."
-        ));
     }
 
     fn result_section(&mut self, ui: &mut egui::Ui) {
@@ -519,38 +524,58 @@ impl App {
     }
 }
 
-fn break_even_note(rows: &[CompareRow]) -> Option<String> {
-    let find = |kind: IndexKind| rows.iter().find(|r| r.result.kind == kind).map(|r| &r.result);
-    let (kd, ug) = (find(IndexKind::KdTree)?, find(IndexKind::UniformGrid)?);
-    let (kd_b, ug_b) = (kd.build_time.as_secs_f64(), ug.build_time.as_secs_f64());
-    let (kd_q, ug_q) = (kd.query_time.as_secs_f64(), ug.query_time.as_secs_f64());
-    let (fast_q, fast_b) = if kd_q < ug_q && kd_b > ug_b {
-        (kd, ug)
-    } else if ug_q < kd_q && ug_b > kd_b {
-        (ug, kd)
-    } else if kd_q <= ug_q && kd_b <= ug_b && (kd_q < ug_q || kd_b < ug_b) {
-        return Some(format!(
-            "{} dominates {} on both build and query time.",
-            kd.kind.name(),
-            ug.kind.name()
-        ));
-    } else if ug_q <= kd_q && ug_b <= kd_b && (ug_q < kd_q || ug_b < kd_b) {
-        return Some(format!(
-            "{} dominates {} on both build and query time.",
-            ug.kind.name(),
-            kd.kind.name()
-        ));
-    } else {
-        return None;
+fn break_even_cell(r: &RunResult, rows: &[CompareRow]) -> (String, Option<String>) {
+    let other_kind = match r.kind {
+        IndexKind::KdTree => IndexKind::UniformGrid,
+        IndexKind::UniformGrid => IndexKind::KdTree,
+        _ => return ("—".into(), None),
     };
-    let build_diff = fast_q.build_time.as_secs_f64() - fast_b.build_time.as_secs_f64();
-    let query_diff = fast_b.query_time.as_secs_f64() - fast_q.query_time.as_secs_f64();
-    let q = (build_diff / query_diff).ceil() as u64;
-    Some(format!(
-        "Break-even: {} beats {} in total time after {q} queries.",
-        fast_q.kind.name(),
-        fast_b.kind.name()
-    ))
+    let Some(other) = rows
+        .iter()
+        .find(|row| row.result.kind == other_kind)
+        .map(|row| &row.result)
+    else {
+        return ("—".into(), None);
+    };
+    let (rb, ob) = (r.build_time.as_secs_f64(), other.build_time.as_secs_f64());
+    let (rq, oq) = (r.query_time.as_secs_f64(), other.query_time.as_secs_f64());
+    if rq < oq && rb > ob {
+        let q = ((rb - ob) / (oq - rq)).ceil() as u64;
+        (
+            format!("{q} q"),
+            Some(format!(
+                "Beats {} in total time (build + Q × query) after {q} queries.",
+                other_kind.name()
+            )),
+        )
+    } else if rq > oq && rb < ob {
+        let q = ((ob - rb) / (rq - oq)).ceil() as u64;
+        (
+            "—".into(),
+            Some(format!(
+                "Builds faster than {}, but loses after {q} queries.",
+                other_kind.name()
+            )),
+        )
+    } else if rq <= oq && rb <= ob && (rq < oq || rb < ob) {
+        (
+            "always".into(),
+            Some(format!(
+                "Faster than {} on both build and query time.",
+                other_kind.name()
+            )),
+        )
+    } else if rq >= oq && rb >= ob && (rq > oq || rb > ob) {
+        (
+            "—".into(),
+            Some(format!(
+                "Slower than {} on both build and query time.",
+                other_kind.name()
+            )),
+        )
+    } else {
+        ("—".into(), None)
+    }
 }
 
 fn fmt_dur(d: Duration) -> String {
