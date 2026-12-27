@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quickselect Median — O(n) Expected</title>
+  <style>
+    :root {
+      --bg: #ffffff; --ink: #1a2024; --muted: #526068; --subtle: #94a3b8; --rule: #d8d5ce; --soft: #f5f3ef;
+      --blue: #0072b2; --blue-bg: #e8f3fa; --blue-ink: #004c78;
+      --amber: #c26a00; --amber-bg: #fef3e2; --amber-ink: #7c3d00;
+      --teal: #008764; --teal-bg: #e6f6f1; --teal-ink: #00523d;
+      --red: #b43b28;
+      --sans: "Inter", "Fira Sans", system-ui, sans-serif;
+      --mono: "IBM Plex Mono", "Fira Code", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 12px 16px; background: var(--bg); color: var(--ink); font-family: var(--sans); line-height: 1.35; }
+    body.bg-alabaster { --bg: #faf8f5; background: #faf8f5; }
+    body.embed-mode { padding: 4px 6px; }
+    .shell { max-width: 1440px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+
+    .ctrl-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+    .cap-wrap { flex: 1; min-width: 0; border-left: 3px solid var(--blue); padding-left: 10px; }
+    .cap-wrap.ax-y { border-left-color: var(--amber); }
+    .cap-wrap.ax-z { border-left-color: var(--teal); }
+    .cap-wrap.ax-skip { border-left-color: var(--red); }
+    .cap-main { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
+    .cap-main code { font-family: var(--mono); font-size: 14.5px; color: var(--blue-ink); }
+    .cap-sub { margin: 2px 0 0; font-size: 13.5px; color: var(--muted); }
+
+    .nav-group { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .counter { font-family: var(--mono); font-size: 13px; color: var(--muted); margin-right: 4px; }
+    .btn {
+      font-family: var(--sans); font-size: 13.5px; font-weight: 600; color: var(--ink);
+      background: #ffffff; border: 1px solid var(--rule); border-radius: 4px;
+      padding: 5px 11px; cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--ink); background: var(--soft); }
+    .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn.primary { background: var(--blue); color: #ffffff; border-color: var(--blue); }
+    .btn.primary:hover:not(:disabled) { background: var(--blue-ink); border-color: var(--blue-ink); }
+    .btn.toggled { background: var(--blue-bg); border-color: var(--blue); color: var(--blue-ink); }
+
+    .workspace { display: grid; grid-template-columns: 1.35fr 0.65fr; gap: 20px; align-items: start; }
+    .workspace.with-code { grid-template-columns: 1.18fr 0.62fr 0.72fr; }
+    .sec-lbl { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 6px; }
+    svg { width: 100%; height: auto; display: block; }
+
+    .qs-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+    .dot.blue { background: var(--blue-bg); border: 1.5px solid var(--blue); }
+    .dot.amber { background: var(--amber-bg); border: 1.5px solid var(--amber); }
+    .dot.teal { background: var(--teal-bg); border: 1.5px solid var(--teal); }
+    .dot.ghost { background: #e5e7eb; border: 1.5px solid #cbd5e1; }
+
+    .qs-table { width: 100%; border-collapse: collapse; font-size: 13.5px; border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink); margin-bottom: 12px; }
+    .qs-table th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--ink); font-size: 12px; color: var(--muted); }
+    .qs-table td { padding: 6px 8px; border-bottom: 1px solid var(--rule); font-family: var(--mono); }
+    .qs-table tr:last-child td { border-bottom: none; }
+    .qs-table tr.cur td { background: var(--amber-bg); color: var(--amber-ink); font-weight: 700; }
+    .qs-table tr.done td { background: var(--teal-bg); color: var(--teal-ink); font-weight: 700; }
+
+    .qs-math { font-family: var(--mono); font-size: 13px; color: var(--teal-ink); background: var(--teal-bg); border-left: 3px solid var(--teal); padding: 8px 10px; border-radius: 3px; }
+
+    .code-pane { display: none; border-left: 1px solid var(--rule); padding-left: 12px; }
+    .workspace.with-code .code-pane { display: block; }
+    .code-block { font-family: var(--mono); font-size: 12px; line-height: 1.48; background: #ffffff; border: 1px solid var(--rule); border-radius: 4px; padding: 8px 0; font-variant-ligatures: none; }
+    .code-line { display: flex; gap: 8px; padding: 1px 10px; white-space: pre; }
+    .code-line .ln { color: var(--subtle); width: 16px; text-align: right; user-select: none; }
+    .code-line.hl { background: var(--blue-bg); color: var(--blue-ink); font-weight: 600; }
+    .code-line.hl-done { background: var(--teal-bg); color: var(--teal-ink); font-weight: 600; }
+
+    .prog-track { height: 4px; background: var(--rule); border-radius: 2px; cursor: pointer; overflow: hidden; }
+    .prog-fill { height: 100%; background: var(--blue); transition: width 0.2s; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="ctrl-bar">
+      <div class="cap-wrap" id="cap-wrap">
+        <p class="cap-main" id="cap-main"></p>
+        <p class="cap-sub" id="cap-sub"></p>
+      </div>
+      <div class="nav-group">
+        <span class="counter" id="counter">1 / 7</span>
+        <button class="btn" id="btn-prev" type="button">← Prev</button>
+        <button class="btn primary" id="btn-next" type="button">Next →</button>
+        <button class="btn" id="btn-reset" type="button">Reset</button>
+        <button class="btn" id="btn-code" type="button">Code</button>
+      </div>
+    </div>
+
+    <div class="prog-track" id="prog-track"><div class="prog-fill" id="prog-fill"></div></div>
+
+    <div class="workspace" id="ws">
+      <div>
+        <p class="sec-lbl">Unsorted x-values partitioned in place — target slot mid = 3</p>
+        <svg id="qs-svg" viewBox="0 0 640 245"></svg>
+        <div class="qs-legend">
+          <span><span class="dot blue"></span>&lt; pivot (moves left)</span>
+          <span><span class="dot amber"></span>Pivot</span>
+          <span><span class="dot teal"></span>Median found (mid = 3)</span>
+          <span><span class="dot ghost"></span>Discarded forever</span>
+        </div>
+      </div>
+      <div>
+        <p class="sec-lbl">Work shrinks geometrically every round</p>
+        <table class="qs-table">
+          <thead><tr><th>Round</th><th>Slice</th><th>Pivot</th><th>Checks</th></tr></thead>
+          <tbody id="qs-tbody"></tbody>
+        </table>
+        <div class="qs-math">T(n) = T(n/2) + n &lt; 2n = O(n)</div>
+      </div>
+      <aside class="code-pane">
+        <p class="sec-lbl">Quickselect (0-indexed)</p>
+        <div class="code-block" id="code-block"></div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const IS_EMBED = params.has("embed");
+    if (IS_EMBED) document.body.classList.add("embed-mode");
+    if (params.get("bg") === "alabaster") document.body.classList.add("bg-alabaster");
+
+    const CODE = [
+      "quickselect(arr, lo, hi, mid):",
+      "  while lo <= hi:",
+      "    pivot = arr[hi]",
+      "    i = lo",
+      "    for j = lo .. hi - 1:",
+      "      if arr[j] < pivot:",
+      "        swap(arr[i], arr[j]); i += 1",
+      "    swap(arr[i], arr[hi])",
+      "    if i == mid: return arr[i]",
+      "    if mid < i:  hi = i - 1",
+      "    else:        lo = i + 1"
+    ];
+
+    const STEPS = [
+      {
+        ax: "x", codeLines: [1, 2],
+        caption: "Start: 6 unsorted atoms by <code>x</code>. Goal: place the median at slot <code>mid = 3</code>.",
+        sub: "Left [0..2] and right [4..5] do not need to be sorted — only partitioned around slot 3.",
+        arr: [["A0","8.5"],["A1","2.0"],["A2","5.5"],["A3","14.5"],["A4","3.0"],["A5","9.5"]],
+        lo: 0, hi: 5, pivot: -1, less: [], ghost: [], swap: null, found: false, rounds: []
+      },
+      {
+        ax: "y", codeLines: [3, 4, 5, 6, 7],
+        caption: "Round 1 (slice <code>[0..5]</code>): pivot <code>A5 (9.5)</code> — pull all <code>&lt; 9.5</code> to the left (5 checks).",
+        sub: "Swapping A4(3.0) with A3(14.5) packs all 4 values smaller than 9.5 into [0..3].",
+        arr: [["A0","8.5"],["A1","2.0"],["A2","5.5"],["A4","3.0"],["A3","14.5"],["A5","9.5"]],
+        lo: 0, hi: 5, pivot: 5, less: [0,1,2,3], ghost: [], swap: [3,4], found: false,
+        rounds: [{ r: 1, sl: "[0..5]", pv: "A5 (9.5)", ch: "5", cur: true }]
+      },
+      {
+        ax: "skip", codeLines: [8, 10],
+        caption: "Place <code>A5 (9.5)</code> at <code>p = 4</code>. Since <code>mid (3) &lt; 4</code>, <strong>discard [4..5] forever!</strong>",
+        sub: "Unlike Quicksort, we never recurse into [4..5]. Active slice shrinks to [0..3].",
+        arr: [["A0","8.5"],["A1","2.0"],["A2","5.5"],["A4","3.0"],["A5","9.5"],["A3","14.5"]],
+        lo: 0, hi: 3, pivot: 4, less: [], ghost: [4,5], swap: [4,5], found: false,
+        rounds: [{ r: 1, sl: "[0..5]", pv: "A5 → p=4", ch: "5", cur: true }]
+      },
+      {
+        ax: "y", codeLines: [3, 5, 6, 7],
+        caption: "Round 2 (slice <code>[0..3]</code>): pivot <code>A4 (3.0)</code> — only <code>A1 (2.0)</code> is smaller (3 checks).",
+        sub: "Swap A1(2.0) with A0(8.5) so the single smaller item lands at index 0.",
+        arr: [["A1","2.0"],["A0","8.5"],["A2","5.5"],["A4","3.0"],["A5","9.5"],["A3","14.5"]],
+        lo: 0, hi: 3, pivot: 3, less: [0], ghost: [4,5], swap: [0,1], found: false,
+        rounds: [{ r: 1, sl: "[0..5]", pv: "A5 → p=4", ch: "5" }, { r: 2, sl: "[0..3]", pv: "A4 (3.0)", ch: "3", cur: true }]
+      },
+      {
+        ax: "skip", codeLines: [8, 11],
+        caption: "Place <code>A4 (3.0)</code> at <code>p = 1</code>. Since <code>mid (3) &gt; 1</code>, <strong>discard [0..1] forever!</strong>",
+        sub: "Both outer sides are gone — only [2..3] = [A2(5.5), A0(8.5)] remains.",
+        arr: [["A1","2.0"],["A4","3.0"],["A2","5.5"],["A0","8.5"],["A5","9.5"],["A3","14.5"]],
+        lo: 2, hi: 3, pivot: 1, less: [], ghost: [0,1,4,5], swap: [1,3], found: false,
+        rounds: [{ r: 1, sl: "[0..5]", pv: "A5 → p=4", ch: "5" }, { r: 2, sl: "[0..3]", pv: "A4 → p=1", ch: "3", cur: true }]
+      },
+      {
+        ax: "z", codeLines: [3, 5, 8, 9],
+        caption: "Round 3 (slice <code>[2..3]</code>): pivot <code>A0 (8.5)</code> lands at <code>p = 3 == mid</code> → <strong>FOUND!</strong>",
+        sub: "1 check (5.5 < 8.5): total checks 5 + 3 + 1 = 9 — linear geometric series!",
+        arr: [["A1","2.0"],["A4","3.0"],["A2","5.5"],["A0","8.5"],["A5","9.5"],["A3","14.5"]],
+        lo: 2, hi: 3, pivot: 3, less: [2], ghost: [0,1,4,5], swap: null, found: true,
+        rounds: [{ r: 1, sl: "[0..5]", pv: "A5 → p=4", ch: "5" }, { r: 2, sl: "[0..3]", pv: "A4 → p=1", ch: "3" }, { r: 3, sl: "[2..3]", pv: "A0 → p=3", ch: "1", done: true }]
+      },
+      {
+        ax: "z", codeLines: [9],
+        caption: "Done! Median <code>A0 (x = 8.5)</code> splits [0..2] (&lt; 8.5) from [3..5] (≥ 8.5) in <code>O(n)</code>.",
+        sub: "Rust's select_nth_unstable_by (introselect) falls back to median-of-medians for O(n) worst-case.",
+        arr: [["A1","2.0"],["A4","3.0"],["A2","5.5"],["A0","8.5"],["A5","9.5"],["A3","14.5"]],
+        lo: 0, hi: 5, pivot: 3, less: [0,1,2], ghost: [], swap: null, found: true, finalSplit: true,
+        rounds: [{ r: 1, sl: "[0..5]", pv: "A5 → p=4", ch: "5" }, { r: 2, sl: "[0..3]", pv: "A4 → p=1", ch: "3" }, { r: 3, sl: "[2..3]", pv: "A0 → p=3", ch: "1" }, { r: "Σ", sl: "Total", pv: "O(n) linear", ch: "9", done: true }]
+      }
+    ];
+
+    let idx = Math.max(0, Math.min(STEPS.length - 1, parseInt(params.get("step") || "0", 10) || 0));
+    let codeOpen = params.get("code") === "1";
+    const $ = id => document.getElementById(id);
+
+    function svgEl(tag, attrs = {}, text = null) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      if (text !== null) el.textContent = text;
+      return el;
+    }
+
+    function drawQuickselect(s) {
+      const svg = $("qs-svg");
+      svg.innerHTML = "";
+      const x0 = 36, cw = 88, gap = 10, boxY = 98, boxH = 66;
+      const cx = i => x0 + i * (cw + gap) + cw / 2;
+      const ghostSet = new Set(s.ghost), lessSet = new Set(s.less);
+
+      if (!s.finalSplit) {
+        const bx1 = x0 + s.lo * (cw + gap) + 4;
+        const bx2 = x0 + s.hi * (cw + gap) + cw - 4;
+        svg.appendChild(svgEl("path", { d: `M ${bx1} 36 L ${bx1} 26 L ${bx2} 26 L ${bx2} 36`, fill: "none", stroke: "#0072b2", "stroke-width": "2" }));
+        svg.appendChild(svgEl("text", { x: (bx1 + bx2) / 2, y: 18, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "12.5", "font-weight": "700", fill: "#004c78" }, `active slice [${s.lo} .. ${s.hi}]`));
+      } else {
+        const divX = x0 + 3 * (cw + gap) - gap / 2;
+        svg.appendChild(svgEl("line", { x1: divX, y1: 52, x2: divX, y2: 185, stroke: "#b43b28", "stroke-width": "2.4", "stroke-dasharray": "5,4" }));
+        svg.appendChild(svgEl("text", { x: x0 + 1.5 * (cw + gap) - 5, y: 46, "text-anchor": "middle", "font-family": "var(--sans)", "font-size": "13", "font-weight": "700", fill: "#004c78" }, "Left half (< 8.5)"));
+        svg.appendChild(svgEl("text", { x: x0 + 4.5 * (cw + gap) - 5, y: 46, "text-anchor": "middle", "font-family": "var(--sans)", "font-size": "13", "font-weight": "700", fill: "#00523d" }, "Right half (≥ 8.5)"));
+      }
+
+      if (s.swap) {
+        const [a, b] = s.swap, x1 = cx(a), x2 = cx(b), midX = (x1 + x2) / 2, arcY = boxY - 22;
+        svg.appendChild(svgEl("path", { d: `M ${x1} ${arcY} Q ${midX} ${arcY - 28} ${x2} ${arcY}`, fill: "none", stroke: "#c26a00", "stroke-width": "1.8", "stroke-dasharray": "4,3" }));
+        svg.appendChild(svgEl("text", { x: midX, y: arcY - 18, "text-anchor": "middle", "font-family": "var(--sans)", "font-size": "11.5", "font-weight": "700", fill: "#7c3d00" }, "swapped"));
+      }
+
+      s.arr.forEach(([id, val], i) => {
+        const x = x0 + i * (cw + gap);
+        const isGhost = ghostSet.has(i), isPiv = i === s.pivot, isLess = lessSet.has(i), isFound = s.found && i === 3;
+        let fill = "#ffffff", stroke = "#334155", tc = "#1a2024", sw = "1.8", op = "1";
+        if (isFound) { fill = "#e6f6f1"; stroke = "#008764"; tc = "#00523d"; sw = "3"; }
+        else if (isGhost) { fill = "#f3f4f6"; stroke = "#cbd5e1"; tc = "#9ca3af"; sw = "1.4"; op = "0.75"; }
+        else if (isPiv) { fill = "#fef3e2"; stroke = "#c26a00"; tc = "#7c3d00"; sw = "2.8"; }
+        else if (isLess) { fill = "#e8f3fa"; stroke = "#0072b2"; tc = "#004c78"; sw = "2.2"; }
+
+        svg.appendChild(svgEl("text", { x: cx(i), y: boxY - 8, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "12", fill: i === 3 ? "#00523d" : "#526068", "font-weight": i === 3 ? "700" : "400" }, `[${i}]`));
+        svg.appendChild(svgEl("rect", { x, y: boxY, width: cw, height: boxH, rx: "5", fill, stroke, "stroke-width": sw, opacity: op }));
+        svg.appendChild(svgEl("text", { x: cx(i), y: boxY + 28, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "15.5", "font-weight": "700", fill: tc }, id));
+        svg.appendChild(svgEl("text", { x: cx(i), y: boxY + 50, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "13.5", fill: isGhost ? "#9ca3af" : "#526068" }, `x=${val}`));
+
+        if (isPiv && !isFound && !isGhost) svg.appendChild(svgEl("text", { x: cx(i), y: boxY + boxH + 19, "text-anchor": "middle", "font-family": "var(--sans)", "font-size": "12", "font-weight": "700", fill: "#7c3d00" }, "pivot"));
+        else if (isPiv && isGhost) svg.appendChild(svgEl("text", { x: cx(i), y: boxY + boxH + 19, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "12", "font-weight": "700", fill: "#b43b28" }, `p=${i}`));
+      });
+
+      const tx = cx(3);
+      svg.appendChild(svgEl("line", { x1: tx, y1: 206, x2: tx, y2: boxY + boxH + 6, stroke: "#008764", "stroke-width": "2.4" }));
+      svg.appendChild(svgEl("polygon", { points: `${tx},${boxY + boxH + 3} ${tx - 5},${boxY + boxH + 12} ${tx + 5},${boxY + boxH + 12}`, fill: "#008764" }));
+      svg.appendChild(svgEl("rect", { x: tx - 60, y: 206, width: 120, height: 24, rx: "4", fill: "#e6f6f1", stroke: "#008764", "stroke-width": "1.6" }));
+      svg.appendChild(svgEl("text", { x: tx, y: 222, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "12", "font-weight": "700", fill: "#00523d" }, s.found ? "MEDIAN (mid=3)" : "target mid = 3"));
+    }
+
+    function render() {
+      const s = STEPS[idx];
+      $("cap-wrap").className = `cap-wrap ax-${s.ax}`;
+      $("cap-main").innerHTML = s.caption;
+      $("cap-sub").textContent = s.sub;
+      $("counter").textContent = `Step ${idx + 1} / ${STEPS.length}`;
+      $("btn-code").classList.toggle("toggled", codeOpen);
+      $("ws").classList.toggle("with-code", codeOpen);
+      drawQuickselect(s);
+      $("qs-tbody").innerHTML = s.rounds.length
+        ? s.rounds.map(r => `<tr class="${r.done ? "done" : (r.cur ? "cur" : "")}"><td>${r.r}</td><td>${r.sl}</td><td>${r.pv}</td><td>${r.ch}</td></tr>`).join("")
+        : `<tr><td colspan="4" style="color:var(--subtle); font-style:italic; font-family:var(--sans);">No partition run yet</td></tr>`;
+      const hl = new Set(s.codeLines);
+      $("code-block").innerHTML = CODE.map((line, i) => {
+        const esc = line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const cls = hl.has(i + 1) ? (s.found ? "code-line hl-done" : "code-line hl") : "code-line";
+        return `<div class="${cls}"><span class="ln">${i + 1}</span><span>${esc}</span></div>`;
+      }).join("");
+      $("btn-prev").disabled = idx === 0;
+      $("btn-next").disabled = idx === STEPS.length - 1;
+      $("prog-fill").style.width = `${(idx / (STEPS.length - 1)) * 100}%`;
+    }
+
+    const go = n => { idx = Math.max(0, Math.min(STEPS.length - 1, n)); render(); };
+    $("btn-prev").onclick = () => go(idx - 1);
+    $("btn-next").onclick = () => go(idx + 1);
+    $("btn-reset").onclick = () => go(0);
+    $("btn-code").onclick = () => { codeOpen = !codeOpen; render(); };
+    $("prog-track").onclick = e => {
+      const r = $("prog-track").getBoundingClientRect();
+      go(Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (STEPS.length - 1)));
+    };
+    document.addEventListener("keydown", e => {
+      if (IS_EMBED) {
+        if (e.key === "j" || e.key === ".") go(idx + 1);
+        else if (e.key === "k" || e.key === ",") go(idx - 1);
+        else if (e.key === "c" || e.key === "C") { codeOpen = !codeOpen; render(); }
+        return;
+      }
+      if (e.key === "ArrowRight") { e.preventDefault(); go(idx + 1); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); go(idx - 1); }
+      else if (e.key === "c" || e.key === "C") { codeOpen = !codeOpen; render(); }
+    });
+    render();
+  </script>
+</body>
+</html>

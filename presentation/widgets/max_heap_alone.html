@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bounded Max-Heap (k = 3) — Live Trace</title>
+  <style>
+    :root {
+      --bg: #ffffff; --ink: #1a2024; --muted: #526068; --subtle: #94a3b8; --rule: #d8d5ce; --soft: #f5f3ef;
+      --blue: #0072b2; --blue-bg: #e8f3fa; --blue-ink: #004c78;
+      --amber: #c26a00; --amber-bg: #fef3e2; --amber-ink: #7c3d00;
+      --teal: #008764; --teal-bg: #e6f6f1; --teal-ink: #00523d;
+      --red: #b43b28; --red-bg: #fdf2f2; --red-ink: #8c2a1b;
+      --sans: "Inter", "Fira Sans", system-ui, sans-serif;
+      --mono: "IBM Plex Mono", "Fira Code", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 12px 16px; background: var(--bg); color: var(--ink); font-family: var(--sans); line-height: 1.35; }
+    body.bg-alabaster { --bg: #faf8f5; background: #faf8f5; }
+    body.embed-mode { padding: 4px 6px; }
+    .shell { max-width: 1440px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+
+    .ctrl-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+    .cap-wrap { flex: 1; min-width: 0; border-left: 3px solid var(--blue); padding-left: 10px; }
+    .cap-wrap.amber { border-left-color: var(--amber); }
+    .cap-wrap.teal { border-left-color: var(--teal); }
+    .cap-wrap.red { border-left-color: var(--red); }
+    .cap-main { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
+    .cap-main code { font-family: var(--mono); font-size: 14.5px; color: var(--blue-ink); }
+    .cap-sub { margin: 2px 0 0; font-size: 13.5px; color: var(--muted); }
+
+    .nav-group { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .counter { font-family: var(--mono); font-size: 13px; color: var(--muted); margin-right: 4px; }
+    .btn {
+      font-family: var(--sans); font-size: 13.5px; font-weight: 600; color: var(--ink);
+      background: #ffffff; border: 1px solid var(--rule); border-radius: 4px;
+      padding: 5px 11px; cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--ink); background: var(--soft); }
+    .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn.primary { background: var(--blue); color: #ffffff; border-color: var(--blue); }
+    .btn.primary:hover:not(:disabled) { background: var(--blue-ink); border-color: var(--blue-ink); }
+    .btn.toggled { background: var(--blue-bg); border-color: var(--blue); color: var(--blue-ink); }
+
+    .prog-track { height: 4px; background: var(--rule); border-radius: 2px; cursor: pointer; overflow: hidden; }
+    .prog-fill { height: 100%; background: var(--blue); transition: width 0.2s; }
+
+    .sec-lbl { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 5px; }
+    .stream-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .chip { font-family: var(--mono); font-size: 15px; font-weight: 700; padding: 6px 14px; border-radius: 5px; border: 1.5px solid var(--rule); background: #ffffff; color: var(--ink); }
+    .chip.active { border-color: var(--blue); background: var(--blue-bg); color: var(--blue-ink); transform: translateY(-2px); }
+    .chip.kept { border-color: var(--teal); background: var(--teal-bg); color: var(--teal-ink); }
+    .chip.evicted { border-color: var(--amber); background: var(--amber-bg); color: var(--amber-ink); text-decoration: line-through; opacity: 0.72; }
+    .chip.rejected { border-color: var(--red); background: var(--red-bg); color: var(--red-ink); text-decoration: line-through; opacity: 0.72; }
+
+    .workspace { display: grid; grid-template-columns: 1.08fr 0.92fr; gap: 20px; align-items: start; }
+    .workspace.with-code { grid-template-columns: 1fr 0.85fr 0.68fr; }
+    svg { width: 100%; height: auto; display: block; }
+
+    .heap-array { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+    .h-cell { font-family: var(--mono); font-size: 17px; font-weight: 700; text-align: center; padding: 10px 6px; border-radius: 5px; border: 2px solid var(--rule); background: #ffffff; }
+    .h-cell small { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 3px; }
+    .h-cell.empty { border-style: dashed; color: var(--subtle); font-weight: 400; font-size: 13px; }
+    .h-cell.root { background: var(--amber-bg); border-color: var(--amber); color: var(--amber-ink); }
+    .h-cell.good { background: var(--teal-bg); border-color: var(--teal); color: var(--teal-ink); }
+    .h-cell.swap { background: var(--blue-bg); border-color: var(--blue); color: var(--blue-ink); }
+
+    .formula-bar { font-family: var(--mono); font-size: 13px; color: var(--ink); background: #ffffff; border: 1px solid var(--rule); border-radius: 4px; padding: 8px 10px; margin-bottom: 10px; }
+    .stats-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .stat { background: var(--amber-bg); border: 1.5px solid var(--amber); border-radius: 4px; padding: 8px 10px; }
+    .stat.teal { background: var(--teal-bg); border-color: var(--teal); }
+    .stat .lbl { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
+    .stat .val { display: block; font-family: var(--mono); font-size: 16px; font-weight: 700; color: var(--amber-ink); margin-top: 2px; }
+    .stat.teal .val { color: var(--teal-ink); }
+
+    .code-pane { display: none; border-left: 1px solid var(--rule); padding-left: 12px; }
+    .workspace.with-code .code-pane { display: block; }
+    .code-block { font-family: var(--mono); font-size: 12px; line-height: 1.5; background: #ffffff; border: 1px solid var(--rule); border-radius: 4px; padding: 8px 0; font-variant-ligatures: none; }
+    .code-line { display: flex; gap: 8px; padding: 1px 10px; white-space: pre; }
+    .code-line .ln { color: var(--subtle); width: 16px; text-align: right; user-select: none; }
+    .code-line.hl { background: var(--blue-bg); color: var(--blue-ink); font-weight: 600; }
+    .code-line.hl-teal { background: var(--teal-bg); color: var(--teal-ink); font-weight: 600; }
+    .code-line.hl-amber { background: var(--amber-bg); color: var(--amber-ink); font-weight: 600; }
+    .code-line.hl-red { background: var(--red-bg); color: var(--red-ink); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="ctrl-bar">
+      <div class="cap-wrap" id="cap-wrap">
+        <p class="cap-main" id="cap-main"></p>
+        <p class="cap-sub" id="cap-sub"></p>
+      </div>
+      <div class="nav-group">
+        <span class="counter" id="counter">1 / 8</span>
+        <button class="btn" id="btn-prev" type="button">← Prev</button>
+        <button class="btn primary" id="btn-next" type="button">Next →</button>
+        <button class="btn" id="btn-reset" type="button">Reset</button>
+        <button class="btn" id="btn-code" type="button">Code</button>
+      </div>
+    </div>
+
+    <div class="prog-track" id="prog-track"><div class="prog-fill" id="prog-fill"></div></div>
+
+    <div>
+      <p class="sec-lbl">Incoming squared distances (7 numbers) — keep the k = 3 smallest</p>
+      <div class="stream-row" id="h-stream"></div>
+    </div>
+
+    <div class="workspace" id="ws">
+      <div>
+        <p class="sec-lbl">Binary Max-Heap Tree (Parent ≥ Children)</p>
+        <svg id="h-tree-svg" viewBox="0 0 540 242" style="border: 1px solid var(--rule); border-radius: 4px; background: #ffffff;"></svg>
+      </div>
+      <div>
+        <p class="sec-lbl">Flat Array Storage (Zero Pointers)</p>
+        <div class="heap-array" id="h-array"></div>
+        <div class="formula-bar">parent(i) = ⌊(i − 1) / 2⌋ &nbsp;·&nbsp; left(i) = 2i + 1 &nbsp;·&nbsp; right(i) = 2i + 2</div>
+        <div class="stats-row">
+          <div class="stat"><span class="lbl">Live cutoff heap[0]</span><span class="val" id="h-cutoff">∞</span></div>
+          <div class="stat teal"><span class="lbl">Heap size (cap k = 3)</span><span class="val" id="h-size">0 / 3</span></div>
+        </div>
+      </div>
+      <aside class="code-pane">
+        <p class="sec-lbl">Bounded Max-Heap (0-indexed)</p>
+        <div class="code-block" id="code-block"></div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const IS_EMBED = params.has("embed");
+    if (IS_EMBED) document.body.classList.add("embed-mode");
+    if (params.get("bg") === "alabaster") document.body.classList.add("bg-alabaster");
+
+    const H_STREAM = [12, 4, 21, 9, 2, 15, 7];
+    const CODE = [
+      "offer(x, k, heap):",
+      "  if len(heap) < k:",
+      "    heap.append(x)",
+      "    sift_up(heap, len - 1)",
+      "  else if x < heap[0]:",
+      "    heap[0] = x       // evict max",
+      "    sift_down(heap, 0)",
+      "  // else: x >= heap[0], ignore"
+    ];
+
+    const STEPS = [
+      {
+        tone: "blue", caption: "Start: empty Max-Heap with fixed capacity <code>k = 3</code>.",
+        sub: "While len(heap) < k, every distance is accepted (cutoff = ∞).",
+        codeLines: [], codeTone: "hl", activeIdx: -1, status: {}, heap: [], nodeRoles: {}, swapEdge: null, cutoff: "∞ (not full)"
+      },
+      {
+        tone: "teal", caption: "Read <code>12</code> → heap not full, place at <code>heap[0]</code>.",
+        sub: "Only 1 of 3 slots filled — cutoff remains ∞.",
+        codeLines: [2, 3], codeTone: "hl-teal", activeIdx: 0, status: { 0: "kept" }, heap: [12], nodeRoles: { 0: "root" }, swapEdge: null, cutoff: "∞ (not full)"
+      },
+      {
+        tone: "teal", caption: "Read <code>4</code> → place at <code>heap[1]</code>. Parent <code>12 ≥ 4</code>, no swap.",
+        sub: "parent(1) = ⌊0/2⌋ = 0. Max-Heap rule already holds.",
+        codeLines: [2, 3, 4], codeTone: "hl-teal", activeIdx: 1, status: { 0: "kept", 1: "kept" }, heap: [12, 4], nodeRoles: { 0: "root", 1: "good" }, swapEdge: null, cutoff: "∞ (not full)"
+      },
+      {
+        tone: "amber", caption: "Read <code>21</code> → place at <code>heap[2]</code>, <strong>sift up</strong> past <code>12</code>! Heap FULL (3/3).",
+        sub: "Root heap[0] = 21 is now the #3 worst kept value — our live O(1) rejection cutoff.",
+        codeLines: [3, 4], codeTone: "hl-amber", activeIdx: 2, status: { 0: "kept", 1: "kept", 2: "kept" }, heap: [21, 4, 12], nodeRoles: { 0: "swap", 1: "good", 2: "swap" }, swapEdge: [0, 2], cutoff: "21"
+      },
+      {
+        tone: "teal", caption: "Read <code>9</code> → <code>9 &lt; 21</code>! Evict <code>21</code>, put <code>9</code> at root, <strong>sift down</strong> past <code>12</code>.",
+        sub: "Swap with the larger child (12 > 4) so root stays ≥ both children. Cutoff drops 21 → 12.",
+        codeLines: [5, 6, 7], codeTone: "hl-teal", activeIdx: 3, status: { 0: "kept", 1: "kept", 2: "evicted", 3: "kept" }, heap: [12, 4, 9], nodeRoles: { 0: "swap", 1: "good", 2: "swap" }, swapEdge: [0, 2], cutoff: "12"
+      },
+      {
+        tone: "teal", caption: "Read <code>2</code> → <code>2 &lt; 12</code>! Evict <code>12</code>, put <code>2</code> at root, <strong>sift down</strong> past <code>9</code>.",
+        sub: "New heap = [9, 4, 2]. Cutoff drops 12 → 9 (only the max needs to sit at [0]).",
+        codeLines: [5, 6, 7], codeTone: "hl-teal", activeIdx: 4, status: { 0: "evicted", 1: "kept", 2: "evicted", 3: "kept", 4: "kept" }, heap: [9, 4, 2], nodeRoles: { 0: "swap", 1: "good", 2: "swap" }, swapEdge: [0, 2], cutoff: "9"
+      },
+      {
+        tone: "red", caption: "Read <code>15</code> → <code>15 ≥ heap[0] (9)</code>. <strong>Reject in O(1)!</strong>",
+        sub: "Single comparison against heap[0] skips all heap work.",
+        codeLines: [8], codeTone: "hl-red", activeIdx: 5, status: { 0: "evicted", 1: "kept", 2: "evicted", 3: "kept", 4: "kept", 5: "rejected" }, heap: [9, 4, 2], nodeRoles: { 0: "root", 1: "good", 2: "good" }, swapEdge: null, cutoff: "9"
+      },
+      {
+        tone: "teal", caption: "Read <code>7</code> → <code>7 &lt; 9</code>! Evict <code>9</code>, place <code>7</code> at root (already ≥ 4, 2). Done!",
+        sub: "Final heap [7, 4, 2] holds the exact 3 smallest {2, 4, 7} with #3 = 7 on top.",
+        codeLines: [5, 6, 7], codeTone: "hl-teal", activeIdx: 6, status: { 0: "evicted", 1: "kept", 2: "evicted", 3: "evicted", 4: "kept", 5: "rejected", 6: "kept" }, heap: [7, 4, 2], nodeRoles: { 0: "root", 1: "good", 2: "good" }, swapEdge: null, cutoff: "7"
+      }
+    ];
+
+    let idx = Math.max(0, Math.min(STEPS.length - 1, parseInt(params.get("step") || "0", 10) || 0));
+    let codeOpen = params.get("code") === "1";
+    const $ = id => document.getElementById(id);
+
+    function svgEl(tag, attrs = {}, text = null) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      if (text !== null) el.textContent = text;
+      return el;
+    }
+
+    function drawTree(s) {
+      const svg = $("h-tree-svg");
+      svg.innerHTML = "";
+      const pos = [{ x: 270, y: 58 }, { x: 145, y: 175 }, { x: 395, y: 175 }];
+      [[0, 1], [0, 2]].forEach(([p, c]) => {
+        const isSwap = s.swapEdge && s.swapEdge[0] === p && s.swapEdge[1] === c;
+        const present = s.heap.length > c;
+        svg.appendChild(svgEl("line", { x1: pos[p].x, y1: pos[p].y + 22, x2: pos[c].x, y2: pos[c].y - 22, stroke: isSwap ? "#0072b2" : (present ? "#94a3b8" : "#e5e7eb"), "stroke-width": isSwap ? "3.2" : "2", "stroke-dasharray": present ? "" : "5 4" }));
+        if (present) {
+          const mx = (pos[p].x + pos[c].x) / 2 + (c === 1 ? -22 : 22), my = (pos[p].y + pos[c].y) / 2 - 4;
+          svg.appendChild(svgEl("text", { x: mx, y: my, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "12", "font-weight": "700", fill: isSwap ? "#004c78" : "#526068", "paint-order": "stroke", stroke: "#ffffff", "stroke-width": "4" }, isSwap ? "⇄ swap" : "≥"));
+        }
+      });
+      const styles = {
+        root: { fill: "#fef3e2", stroke: "#c26a00", text: "#7c3d00" },
+        good: { fill: "#e6f6f1", stroke: "#008764", text: "#00523d" },
+        swap: { fill: "#e8f3fa", stroke: "#0072b2", text: "#004c78" }
+      };
+      pos.forEach((pt, i) => {
+        const val = s.heap[i];
+        if (val === undefined) {
+          svg.appendChild(svgEl("circle", { cx: pt.x, cy: pt.y, r: "27", fill: "#ffffff", stroke: "#cbd5e1", "stroke-width": "1.6", "stroke-dasharray": "4 4" }));
+          svg.appendChild(svgEl("text", { x: pt.x, y: pt.y + 4, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "11.5", fill: "#9ca3af" }, `slot [${i}]`));
+        } else {
+          const st = styles[s.nodeRoles[i] || "good"];
+          svg.appendChild(svgEl("circle", { cx: pt.x, cy: pt.y, r: "29", fill: st.fill, stroke: st.stroke, "stroke-width": i === 0 ? "2.8" : "2.1" }));
+          svg.appendChild(svgEl("text", { x: pt.x, y: pt.y + 6, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "18", "font-weight": "700", fill: st.text }, String(val)));
+          svg.appendChild(svgEl("text", { x: pt.x, y: pt.y - 35, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "11.5", fill: "#526068" }, i === 0 ? "heap[0] · root (max)" : `heap[${i}]`));
+        }
+      });
+    }
+
+    function render() {
+      const s = STEPS[idx];
+      $("cap-wrap").className = `cap-wrap ${s.tone}`;
+      $("cap-main").innerHTML = s.caption;
+      $("cap-sub").textContent = s.sub;
+      $("counter").textContent = `Step ${idx + 1} / ${STEPS.length}`;
+      $("btn-code").classList.toggle("toggled", codeOpen);
+      $("ws").classList.toggle("with-code", codeOpen);
+      $("h-cutoff").textContent = s.cutoff;
+      $("h-size").textContent = `${s.heap.length} / 3`;
+
+      $("h-stream").innerHTML = H_STREAM.map((num, i) => {
+        const st = s.status[i] || "";
+        return `<div class="${i === s.activeIdx ? `chip active ${st}` : `chip ${st}`}">${num}</div>`;
+      }).join("");
+      drawTree(s);
+      $("h-array").innerHTML = [0, 1, 2].map(i => {
+        const val = s.heap[i];
+        if (val === undefined) return `<div class="h-cell empty"><small>heap[${i}]</small>empty</div>`;
+        const tag = i === 0 ? "root (max)" : (i === 1 ? "left" : "right");
+        return `<div class="h-cell ${s.nodeRoles[i] || "good"}"><small>heap[${i}] · ${tag}</small>${val}</div>`;
+      }).join("");
+      const hl = new Set(s.codeLines);
+      $("code-block").innerHTML = CODE.map((line, i) => {
+        const esc = line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        return `<div class="${hl.has(i + 1) ? `code-line ${s.codeTone}` : "code-line"}"><span class="ln">${i + 1}</span><span>${esc}</span></div>`;
+      }).join("");
+      $("btn-prev").disabled = idx === 0;
+      $("btn-next").disabled = idx === STEPS.length - 1;
+      $("prog-fill").style.width = `${(idx / (STEPS.length - 1)) * 100}%`;
+    }
+
+    const go = n => { idx = Math.max(0, Math.min(STEPS.length - 1, n)); render(); };
+    $("btn-prev").onclick = () => go(idx - 1);
+    $("btn-next").onclick = () => go(idx + 1);
+    $("btn-reset").onclick = () => go(0);
+    $("btn-code").onclick = () => { codeOpen = !codeOpen; render(); };
+    $("prog-track").onclick = e => {
+      const r = $("prog-track").getBoundingClientRect();
+      go(Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (STEPS.length - 1)));
+    };
+    document.addEventListener("keydown", e => {
+      if (IS_EMBED) {
+        if (e.key === "j" || e.key === ".") go(idx + 1);
+        else if (e.key === "k" || e.key === ",") go(idx - 1);
+        else if (e.key === "c" || e.key === "C") { codeOpen = !codeOpen; render(); }
+        return;
+      }
+      if (e.key === "ArrowRight") { e.preventDefault(); go(idx + 1); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); go(idx - 1); }
+      else if (e.key === "c" || e.key === "C") { codeOpen = !codeOpen; render(); }
+    });
+    render();
+  </script>
+</body>
+</html>

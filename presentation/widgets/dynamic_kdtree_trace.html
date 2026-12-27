@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DynamicKdTree — ID Handler, Tombstones & Pending Buffer</title>
+  <style>
+    :root {
+      --bg: #ffffff; --ink: #1a2024; --muted: #526068; --subtle: #94a3b8; --rule: #d8d5ce; --soft: #f5f3ef;
+      --blue: #0072b2; --blue-bg: #e8f3fa; --blue-ink: #004c78;
+      --amber: #c26a00; --amber-bg: #fef3e2; --amber-ink: #7c3d00;
+      --teal: #008764; --teal-bg: #e6f6f1; --teal-ink: #00523d;
+      --red: #b43b28; --red-bg: #fdf2f2; --red-ink: #8c2a1b;
+      --purple: #6b46c1; --purple-bg: #f3effb; --purple-ink: #4c2d91;
+      --sans: "Inter", "Fira Sans", system-ui, sans-serif;
+      --mono: "IBM Plex Mono", "Fira Code", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 12px 16px; background: var(--bg); color: var(--ink); font-family: var(--sans); line-height: 1.35; }
+    body.bg-alabaster { --bg: #faf8f5; background: #faf8f5; }
+    body.embed-mode { padding: 4px 6px; }
+    .shell { max-width: 1440px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+
+    .ctrl-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 7px; border-bottom: 1px solid var(--rule); }
+    .cap-wrap { flex: 1; min-width: 0; border-left: 3px solid var(--blue); padding-left: 10px; }
+    .cap-wrap.red { border-left-color: var(--red); }
+    .cap-wrap.purple { border-left-color: var(--purple); }
+    .cap-wrap.teal { border-left-color: var(--teal); }
+    .cap-wrap.amber { border-left-color: var(--amber); }
+    .cap-main { margin: 0; font-size: 15.5px; font-weight: 600; color: var(--ink); }
+    .cap-main code { font-family: var(--mono); font-size: 14px; color: var(--blue-ink); }
+    .cap-sub { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+
+    .nav-group { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .counter { font-family: var(--mono); font-size: 13px; color: var(--muted); margin-right: 4px; }
+    .btn {
+      font-family: var(--sans); font-size: 13.5px; font-weight: 600; color: var(--ink);
+      background: #ffffff; border: 1px solid var(--rule); border-radius: 4px;
+      padding: 5px 11px; cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--ink); background: var(--soft); }
+    .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn.primary { background: var(--blue); color: #ffffff; border-color: var(--blue); }
+    .btn.primary:hover:not(:disabled) { background: var(--blue-ink); border-color: var(--blue-ink); }
+    .btn.toggled { background: var(--blue-bg); border-color: var(--blue); color: var(--blue-ink); }
+
+    .prog-track { height: 4px; background: var(--rule); border-radius: 2px; cursor: pointer; overflow: hidden; }
+    .prog-fill { height: 100%; background: var(--blue); transition: width 0.2s; }
+
+    .workspace { display: grid; grid-template-columns: 1.08fr 0.92fr; gap: 14px; align-items: start; }
+    .workspace.with-code { grid-template-columns: 1fr 0.86fr 0.72fr; }
+    .col { display: flex; flex-direction: column; gap: 10px; }
+    .panel { background: #ffffff; border: 1px solid var(--rule); border-radius: 5px; padding: 8px 10px; }
+    .sec-lbl { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 0 0 5px; }
+    .pill { font-family: var(--mono); font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 3px; text-transform: none; letter-spacing: 0; background: var(--soft); color: var(--ink); }
+    .pill.teal { background: var(--teal-bg); color: var(--teal-ink); }
+    .pill.red { background: var(--red-bg); color: var(--red-ink); }
+    .pill.blue { background: var(--blue-bg); color: var(--blue-ink); }
+    .pill.purple { background: var(--purple-bg); color: var(--purple-ink); }
+    svg { width: 100%; height: auto; display: block; }
+    #tree-svg { max-height: 175px; width: auto; max-width: 100%; margin: 0 auto; }
+    #spatial-svg { max-height: 195px; width: auto; max-width: 100%; margin: 0 auto; }
+
+    .id-grid { display: grid; grid-template-columns: 1fr 104px; gap: 10px; align-items: stretch; }
+    .slot-table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-family: var(--mono); border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink); }
+    .slot-table th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--ink); font-family: var(--sans); font-size: 11px; color: var(--muted); }
+    .slot-table td { padding: 4px 6px; border-bottom: 1px solid var(--rule); }
+    .slot-table tr:last-child td { border-bottom: none; }
+    .slot-table tr.hl-red td { background: var(--red-bg); color: var(--red-ink); font-weight: 700; }
+    .slot-table tr.hl-purple td { background: var(--purple-bg); color: var(--purple-ink); font-weight: 700; }
+    .slot-table tr.hl-teal td { background: var(--teal-bg); color: var(--teal-ink); font-weight: 700; }
+    .slot-table tr.hl-amber td { background: var(--amber-bg); color: var(--amber-ink); font-weight: 700; }
+    .slot-table tr.dim td { color: var(--subtle); }
+
+    .free-box { border: 1px solid var(--rule); border-radius: 4px; background: var(--soft); padding: 6px; display: flex; flex-direction: column; justify-content: space-between; text-align: center; }
+    .free-title { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--amber-ink); }
+    .free-stack { display: flex; flex-direction: column-reverse; gap: 4px; margin: 4px 0; min-height: 46px; justify-content: center; }
+    .free-item { font-family: var(--mono); font-size: 11.5px; font-weight: 700; background: #ffffff; border: 1.5px solid var(--amber); color: var(--amber-ink); border-radius: 3px; padding: 3px; }
+    .free-item.top { background: var(--amber-bg); }
+    .free-empty { font-family: var(--mono); font-size: 11px; color: var(--subtle); }
+    .free-foot { font-size: 10px; color: var(--muted); }
+
+    .arr-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .arr-cell { font-family: var(--mono); font-size: 13px; font-weight: 700; text-align: center; padding: 7px 5px; border-radius: 4px; border: 1.8px solid var(--rule); background: #ffffff; }
+    .arr-cell small { display: block; font-size: 10px; font-weight: 600; color: var(--muted); }
+    .arr-cell.empty { border-style: dashed; color: var(--subtle); font-weight: 400; }
+    .arr-cell.pend { background: var(--purple-bg); border-color: var(--purple); color: var(--purple-ink); }
+    .arr-cell.active { background: var(--amber-bg); border-color: var(--amber); color: var(--amber-ink); }
+
+    .code-pane { display: none; border-left: 1px solid var(--rule); padding-left: 10px; }
+    .workspace.with-code .code-pane { display: block; }
+    .code-block { font-family: var(--mono); font-size: 11px; line-height: 1.42; background: #ffffff; border: 1px solid var(--rule); border-radius: 4px; padding: 5px 0; font-variant-ligatures: none; }
+    .code-line { display: flex; gap: 6px; padding: 1px 8px; white-space: pre; }
+    .code-line .ln { color: var(--subtle); width: 15px; text-align: right; user-select: none; }
+    .code-line.hl { background: var(--blue-bg); color: var(--blue-ink); font-weight: 600; }
+    .code-line.hl-warn { background: var(--red-bg); color: var(--red-ink); font-weight: 600; }
+    .code-line.hl-done { background: var(--teal-bg); color: var(--teal-ink); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="ctrl-bar">
+      <div class="cap-wrap" id="cap-wrap">
+        <p class="cap-main" id="cap-main"></p>
+        <p class="cap-sub" id="cap-sub"></p>
+      </div>
+      <div class="nav-group">
+        <span class="counter" id="counter">1 / 7</span>
+        <button class="btn" id="btn-prev" type="button">← Prev</button>
+        <button class="btn primary" id="btn-next" type="button">Next →</button>
+        <button class="btn" id="btn-reset" type="button">Reset</button>
+        <button class="btn" id="btn-code" type="button">Code</button>
+      </div>
+    </div>
+
+    <div class="prog-track" id="prog-track"><div class="prog-fill" id="prog-fill"></div></div>
+
+    <div class="workspace" id="ws">
+      <div class="col">
+        <div class="panel">
+          <p class="sec-lbl"><span>Static KD-Tree (with tombstones)</span><span class="pill teal" id="tree-badge">tombstones: 0/2 · rebuilds: 0</span></p>
+          <svg id="tree-svg" viewBox="0 0 430 172"></svg>
+        </div>
+        <div class="panel">
+          <p class="sec-lbl"><span>2D Space (Tree = ● · Pending = ■ · Tombstone = ✕)</span><span class="pill" id="spatial-badge">live = 4</span></p>
+          <svg id="spatial-svg" viewBox="0 0 430 198"></svg>
+        </div>
+      </div>
+
+      <div class="col">
+        <div class="panel">
+          <p class="sec-lbl"><span>ID Handler (points, slot_loc, free LIFO)</span><span class="pill blue">stable external IDs</span></p>
+          <div class="id-grid">
+            <table class="slot-table">
+              <thead><tr><th>id</th><th>points[id]</th><th>slot_loc[id]</th></tr></thead>
+              <tbody id="slot-tbody"></tbody>
+            </table>
+            <div class="free-box">
+              <div class="free-title">free (LIFO)</div>
+              <div class="free-stack" id="free-stack"></div>
+              <div class="free-foot">top = next pop</div>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <p class="sec-lbl"><span>Pending Buffer (pending: Vec&lt;u32&gt;)</span><span class="pill purple" id="pend-badge">0 / 3</span></p>
+          <div class="arr-row" id="pending-row"></div>
+        </div>
+      </div>
+
+      <aside class="code-pane">
+        <p class="sec-lbl"><span>Pseudocode</span><span>0-indexed</span></p>
+        <div class="code-block" id="code-block"></div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const IS_EMBED = params.has("embed");
+    if (IS_EMBED) document.body.classList.add("embed-mode");
+    if (params.get("bg") === "alabaster") document.body.classList.add("bg-alabaster");
+
+    const CODE = [
+      "fn insert(p) -> id:",
+      "  id = free.pop() or alloc_slot()",
+      "  points[id]=Some(p); loc=Pend(len)",
+      "  pending.push(id)",
+      "  if pending.len >= lim: rebuild()",
+      "fn remove(id):",
+      "  match slot_loc[id]:",
+      "    InTree(li) -> alive[li]=F; del+=1",
+      "    Pend(p) -> swap_remove(p); fix",
+      "  points[id]=None; free.push(id)",
+      "  if del >= del_lim: rebuild()",
+      "fn radius_query(q, r):",
+      "  tree.query(q, r, out)",
+      "  filter alive[li], map -> tree_ids",
+      "  for id in pending: if d2<=r2: push",
+      "  out.sort_unstable()",
+      "fn rebuild():",
+      "  pack live -> fresh KdTree",
+      "  slot_loc[id]=InTree(li); clear pend"
+    ];
+
+    const Q = [5.5, 3.5], R = 2.6;
+    const STEPS = [
+      {
+        tone: "blue", main: "0. Initial build: 4 atoms in a balanced static KD-Tree",
+        sub: "slot_loc[id] maps every external ID straight to InTree(li); pending and free are empty.",
+        mode: "init", rebuilt: false, deleted: 0, rebuilds: 0,
+        slots: [
+          { id: 0, pt: "(2.0, 7.5)", loc: "InTree(0)", cls: "" },
+          { id: 1, pt: "(3.5, 2.5)", loc: "InTree(1)", cls: "" },
+          { id: 2, pt: "(7.5, 3.0)", loc: "InTree(2)", cls: "" },
+          { id: 3, pt: "(8.5, 8.0)", loc: "InTree(3)", cls: "" }
+        ],
+        free: [], treeAlive: [true, true, true, true], pending: [],
+        spatialPts: [{ id: 0, x: 2.0, y: 7.5, st: "tree" }, { id: 1, x: 3.5, y: 2.5, st: "tree" }, { id: 2, x: 7.5, y: 3.0, st: "tree" }, { id: 3, x: 8.5, y: 8.0, st: "tree" }],
+        treeHl: {}, hl: [], hlType: "hl"
+      },
+      {
+        tone: "red", main: "1. <code>remove(id = 1)</code> → O(1) tombstone in tree + push <code>1</code> to <code>free</code>",
+        sub: "slot_loc[1] = InTree(1) → flip tree_alive[1] = false without mutating any split wall.",
+        mode: "remove-tree", rebuilt: false, deleted: 1, rebuilds: 0,
+        slots: [
+          { id: 0, pt: "(2.0, 7.5)", loc: "InTree(0)", cls: "" },
+          { id: 1, pt: "None", loc: "Free", cls: "hl-red" },
+          { id: 2, pt: "(7.5, 3.0)", loc: "InTree(2)", cls: "" },
+          { id: 3, pt: "(8.5, 8.0)", loc: "InTree(3)", cls: "" }
+        ],
+        free: [1], treeAlive: [true, false, true, true], pending: [],
+        spatialPts: [{ id: 0, x: 2.0, y: 7.5, st: "tree" }, { id: 1, x: 3.5, y: 2.5, st: "dead" }, { id: 2, x: 7.5, y: 3.0, st: "tree" }, { id: 3, x: 8.5, y: 8.0, st: "tree" }],
+        treeHl: { L1: "dead" }, hl: [5, 6, 7, 9], hlType: "hl-warn"
+      },
+      {
+        tone: "purple", main: "2. <code>insert(6.0, 4.5)</code> → pop recycled <code>id = 1</code> from <code>free</code> into <code>pending[0]</code>",
+        sub: "No ID collision: dead leaf li=1 has alive=false, so queries see only the live id=1 in pending.",
+        mode: "insert-reuse", rebuilt: false, deleted: 1, rebuilds: 0,
+        slots: [
+          { id: 0, pt: "(2.0, 7.5)", loc: "InTree(0)", cls: "" },
+          { id: 1, pt: "(6.0, 4.5)", loc: "Pending(0)", cls: "hl-purple" },
+          { id: 2, pt: "(7.5, 3.0)", loc: "InTree(2)", cls: "" },
+          { id: 3, pt: "(8.5, 8.0)", loc: "InTree(3)", cls: "" }
+        ],
+        free: [], treeAlive: [true, false, true, true], pending: [1],
+        spatialPts: [{ id: 0, x: 2.0, y: 7.5, st: "tree" }, { id: 1, x: 3.5, y: 2.5, st: "dead" }, { id: 2, x: 7.5, y: 3.0, st: "tree" }, { id: 3, x: 8.5, y: 8.0, st: "tree" }, { id: 1, x: 6.0, y: 4.5, st: "pend" }],
+        treeHl: {}, hl: [0, 1, 2, 3], hlType: "hl"
+      },
+      {
+        tone: "purple", main: "3. <code>insert(1.5, 4.0)</code> → <code>free</code> empty, allocate fresh <code>id = 4</code> in <code>pending[1]</code>",
+        sub: "O(1) buffered insert: pending is 2 / 3 (below limit), so no rebuild fires yet.",
+        mode: "insert-new", rebuilt: false, deleted: 1, rebuilds: 0,
+        slots: [
+          { id: 0, pt: "(2.0, 7.5)", loc: "InTree(0)", cls: "" },
+          { id: 1, pt: "(6.0, 4.5)", loc: "Pending(0)", cls: "" },
+          { id: 2, pt: "(7.5, 3.0)", loc: "InTree(2)", cls: "" },
+          { id: 3, pt: "(8.5, 8.0)", loc: "InTree(3)", cls: "" },
+          { id: 4, pt: "(1.5, 4.0)", loc: "Pending(1)", cls: "hl-purple" }
+        ],
+        free: [], treeAlive: [true, false, true, true], pending: [1, 4],
+        spatialPts: [{ id: 0, x: 2.0, y: 7.5, st: "tree" }, { id: 1, x: 3.5, y: 2.5, st: "dead" }, { id: 2, x: 7.5, y: 3.0, st: "tree" }, { id: 3, x: 8.5, y: 8.0, st: "tree" }, { id: 1, x: 6.0, y: 4.5, st: "pend" }, { id: 4, x: 1.5, y: 4.0, st: "pend" }],
+        treeHl: {}, hl: [0, 1, 2, 3, 4], hlType: "hl"
+      },
+      {
+        tone: "teal", main: "4. <code>radius_query(q=(5.5,3.5), r=2.6)</code> → Tree + Tombstone Filter + Pending Scan",
+        sub: "Tree drops dead li=1 and keeps id=2; pending scan hits id=1. Exact result: [1, 2].",
+        mode: "query", rebuilt: false, deleted: 1, rebuilds: 0,
+        slots: [
+          { id: 0, pt: "(2.0, 7.5)", loc: "InTree(0)", cls: "dim" },
+          { id: 1, pt: "(6.0, 4.5)", loc: "Pending(0)", cls: "hl-teal" },
+          { id: 2, pt: "(7.5, 3.0)", loc: "InTree(2)", cls: "hl-teal" },
+          { id: 3, pt: "(8.5, 8.0)", loc: "InTree(3)", cls: "dim" },
+          { id: 4, pt: "(1.5, 4.0)", loc: "Pending(1)", cls: "dim" }
+        ],
+        free: [], treeAlive: [true, false, true, true], pending: [1, 4],
+        spatialPts: [{ id: 0, x: 2.0, y: 7.5, st: "pruned" }, { id: 1, x: 3.5, y: 2.5, st: "dead-drop" }, { id: 2, x: 7.5, y: 3.0, st: "hit" }, { id: 3, x: 8.5, y: 8.0, st: "pruned" }, { id: 1, x: 6.0, y: 4.5, st: "pend-hit" }, { id: 4, x: 1.5, y: 4.0, st: "pend-miss" }],
+        treeHl: { root: "visit", left: "visit", right: "visit", L0: "pruned", L1: "dead-drop", L2: "hit", L3: "pruned" },
+        hl: [11, 12, 13, 14, 15], hlType: "hl-done"
+      },
+      {
+        tone: "amber", main: "5. <code>remove(id = 1)</code> → O(1) <code>swap_remove(0)</code> in <code>pending</code> + fix <code>slot_loc[4]</code>",
+        sub: "Tail item id=4 moves to pending[0] — updating slot_loc[4] = Pending(0) keeps deletes O(1).",
+        mode: "remove-pending", rebuilt: false, deleted: 1, rebuilds: 0,
+        slots: [
+          { id: 0, pt: "(2.0, 7.5)", loc: "InTree(0)", cls: "" },
+          { id: 1, pt: "None", loc: "Free", cls: "hl-red" },
+          { id: 2, pt: "(7.5, 3.0)", loc: "InTree(2)", cls: "" },
+          { id: 3, pt: "(8.5, 8.0)", loc: "InTree(3)", cls: "" },
+          { id: 4, pt: "(1.5, 4.0)", loc: "Pending(0)", cls: "hl-amber" }
+        ],
+        free: [1], treeAlive: [true, false, true, true], pending: [4],
+        spatialPts: [{ id: 0, x: 2.0, y: 7.5, st: "tree" }, { id: 1, x: 3.5, y: 2.5, st: "dead" }, { id: 2, x: 7.5, y: 3.0, st: "tree" }, { id: 3, x: 8.5, y: 8.0, st: "tree" }, { id: 4, x: 1.5, y: 4.0, st: "pend-moved" }],
+        treeHl: {}, hl: [5, 6, 8, 9], hlType: "hl"
+      },
+      {
+        tone: "teal", main: "6. <code>remove(id = 3)</code> hits tombstone limit (2/2) → <code>rebuild()</code> compacts live points!",
+        sub: "Live IDs [0, 2, 4] pack into a fresh balanced KD-Tree; external IDs stay 100% stable!",
+        mode: "rebuild", rebuilt: true, deleted: 0, rebuilds: 1,
+        slots: [
+          { id: 0, pt: "(2.0, 7.5)", loc: "InTree(0)", cls: "hl-teal" },
+          { id: 1, pt: "None", loc: "Free", cls: "dim" },
+          { id: 2, pt: "(7.5, 3.0)", loc: "InTree(1)", cls: "hl-teal" },
+          { id: 3, pt: "None", loc: "Free", cls: "hl-red" },
+          { id: 4, pt: "(1.5, 4.0)", loc: "InTree(2)", cls: "hl-teal" }
+        ],
+        free: [1, 3], treeAlive: [true, true, true], pending: [],
+        spatialPts: [{ id: 0, x: 2.0, y: 7.5, st: "tree" }, { id: 2, x: 7.5, y: 3.0, st: "tree" }, { id: 4, x: 1.5, y: 4.0, st: "tree-new" }],
+        treeHl: { root: "new", L2: "new", right: "new", L0: "new", L1: "new" },
+        hl: [10, 16, 17, 18], hlType: "hl-done"
+      }
+    ];
+
+    let idx = Math.max(0, Math.min(STEPS.length - 1, parseInt(params.get("step") || "0", 10) || 0));
+    let codeOpen = params.get("code") === "1";
+    const $ = id => document.getElementById(id);
+    const sx = x => 34 + (x / 10) * 376, sy = y => 176 - (y / 10) * 158;
+
+    function drawSpatial(s) {
+      let out = `<rect x="34" y="18" width="376" height="158" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2" />`;
+      for (let g = 2; g <= 8; g += 2) {
+        out += `<line x1="${sx(g)}" y1="18" x2="${sx(g)}" y2="176" stroke="#f3f4f6" />`;
+        out += `<line x1="34" y1="${sy(g)}" x2="410" y2="${sy(g)}" stroke="#f3f4f6" />`;
+        out += `<text x="${sx(g)}" y="191" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="#94a3b8">${g}</text>`;
+        out += `<text x="26" y="${sy(g) + 3}" text-anchor="end" font-family="var(--mono)" font-size="10" fill="#94a3b8">${g}</text>`;
+      }
+      if (!s.rebuilt) {
+        out += `<line x1="${sx(7.5)}" y1="18" x2="${sx(7.5)}" y2="176" stroke="#0072b2" stroke-width="1.8" stroke-dasharray="5 3" />`;
+        out += `<text x="${sx(7.5) + 4}" y="29" font-family="var(--mono)" font-size="10" font-weight="700" fill="#004c78">x=7.5</text>`;
+        out += `<line x1="34" y1="${sy(7.5)}" x2="${sx(7.5)}" y2="${sy(7.5)}" stroke="#008764" stroke-width="1.4" stroke-dasharray="4 3" />`;
+        out += `<text x="40" y="${sy(7.5) - 4}" font-family="var(--mono)" font-size="10" font-weight="700" fill="#00523d">y=7.5</text>`;
+        out += `<line x1="${sx(7.5)}" y1="${sy(8.0)}" x2="410" y2="${sy(8.0)}" stroke="#008764" stroke-width="1.4" stroke-dasharray="4 3" />`;
+        out += `<text x="404" y="${sy(8.0) - 5}" text-anchor="end" font-family="var(--mono)" font-size="10" font-weight="700" fill="#00523d">y=8.0</text>`;
+      } else {
+        out += `<line x1="${sx(2.0)}" y1="18" x2="${sx(2.0)}" y2="176" stroke="#0072b2" stroke-width="1.8" stroke-dasharray="5 3" />`;
+        out += `<text x="${sx(2.0) + 4}" y="29" font-family="var(--mono)" font-size="10" font-weight="700" fill="#004c78">x=2.0</text>`;
+        out += `<line x1="${sx(7.5)}" y1="18" x2="${sx(7.5)}" y2="176" stroke="#008764" stroke-width="1.6" stroke-dasharray="4 3" />`;
+        out += `<text x="${sx(7.5) + 4}" y="29" font-family="var(--mono)" font-size="10" font-weight="700" fill="#00523d">x=7.5</text>`;
+      }
+      if (s.mode === "query") {
+        const rx = (R / 10) * 376, ry = (R / 10) * 158;
+        out += `<ellipse cx="${sx(Q[0])}" cy="${sy(Q[1])}" rx="${rx}" ry="${ry}" fill="#e6f6f1" fill-opacity="0.45" stroke="#008764" stroke-width="2" stroke-dasharray="5 3" />`;
+        out += `<polygon points="${sx(Q[0])},${sy(Q[1])-5} ${sx(Q[0])+5},${sy(Q[1])} ${sx(Q[0])},${sy(Q[1])+5} ${sx(Q[0])-5},${sy(Q[1])}" fill="#c26a00" />`;
+        out += `<text x="${sx(Q[0]) + 8}" y="${sy(Q[1]) + 13}" font-family="var(--mono)" font-size="10" font-weight="700" fill="#7c3d00">q(5.5,3.5)</text>`;
+      }
+      for (const p of s.spatialPts) {
+        const cx = sx(p.x), cy = sy(p.y);
+        if (p.st === "dead" || p.st === "dead-drop") {
+          out += `<circle cx="${cx}" cy="${cy}" r="8" fill="#fdf2f2" stroke="#b43b28" stroke-width="1.6" stroke-dasharray="3 2" />`;
+          out += `<path d="M ${cx-4} ${cy-4} L ${cx+4} ${cy+4} M ${cx+4} ${cy-4} L ${cx-4} ${cy+4}" stroke="#b43b28" stroke-width="1.8" />`;
+          out += `<text x="${cx}" y="${cy + 18}" text-anchor="middle" font-family="var(--mono)" font-size="9.5" font-weight="700" fill="#8c2a1b">${p.st === "dead-drop" ? "TOMB(drop)" : "TOMB"}</text>`;
+        } else if (p.st.startsWith("pend")) {
+          const fill = p.st === "pend-hit" ? "#e6f6f1" : (p.st === "pend-moved" ? "#fef3e2" : "#f3effb");
+          const stroke = p.st === "pend-hit" ? "#008764" : (p.st === "pend-moved" ? "#c26a00" : "#6b46c1");
+          const txt = p.st === "pend-hit" ? "#00523d" : (p.st === "pend-moved" ? "#7c3d00" : "#4c2d91");
+          out += `<rect x="${cx-8}" y="${cy-8}" width="16" height="16" rx="3" fill="${fill}" stroke="${stroke}" stroke-width="2" />`;
+          out += `<text x="${cx}" y="${cy + 3.5}" text-anchor="middle" font-family="var(--mono)" font-size="10" font-weight="700" fill="${txt}">${p.id}</text>`;
+          out += `<text x="${cx}" y="${cy - 11}" text-anchor="middle" font-family="var(--mono)" font-size="9.5" font-weight="700" fill="${txt}">${p.st === "pend-hit" ? "HIT" : (p.st === "pend-miss" ? "miss" : "PEND")}</text>`;
+        } else {
+          const isHit = p.st === "hit", isPruned = p.st === "pruned", isNew = p.st === "tree-new";
+          const fill = isHit || isNew ? "#e6f6f1" : (isPruned ? "#f9fafb" : "#e8f3fa");
+          const stroke = isHit || isNew ? "#008764" : (isPruned ? "#9ca3af" : "#0072b2");
+          const txt = isHit || isNew ? "#00523d" : (isPruned ? "#9ca3af" : "#004c78");
+          out += `<circle cx="${cx}" cy="${cy}" r="8.5" fill="${fill}" stroke="${stroke}" stroke-width="2" />`;
+          out += `<text x="${cx}" y="${cy + 3.5}" text-anchor="middle" font-family="var(--mono)" font-size="10" font-weight="700" fill="${txt}">${p.id}</text>`;
+          if (isHit) out += `<text x="${cx}" y="${cy - 12}" text-anchor="middle" font-family="var(--mono)" font-size="9.5" font-weight="700" fill="#00523d">HIT</text>`;
+          if (isPruned) out += `<text x="${cx}" y="${cy - 12}" text-anchor="middle" font-family="var(--mono)" font-size="9.5" fill="#9ca3af">pruned</text>`;
+        }
+      }
+      $("spatial-svg").innerHTML = out;
+    }
+
+    function drawTree(s) {
+      let out = "";
+      const nodeStyle = (key, isLeaf) => {
+        const h = s.treeHl[key];
+        if (h === "dead" || h === "dead-drop") return { fill: "#fdf2f2", stroke: "#b43b28", txt: "#8c2a1b", dash: "4 2" };
+        if (h === "hit" || h === "new") return { fill: "#e6f6f1", stroke: "#008764", txt: "#00523d", dash: "" };
+        if (h === "pruned") return { fill: "#f9fafb", stroke: "#cbd5e1", txt: "#9ca3af", dash: "4 2" };
+        if (h === "visit") return { fill: "#fef3e2", stroke: "#c26a00", txt: "#7c3d00", dash: "" };
+        return isLeaf ? { fill: "#e8f3fa", stroke: "#0072b2", txt: "#004c78", dash: "" } : { fill: "#f5f3ef", stroke: "#526068", txt: "#1a2024", dash: "" };
+      };
+      const box = (x, y, w, h, l1, l2, st) =>
+        `<rect x="${x - w/2}" y="${y - h/2}" width="${w}" height="${h}" rx="5" fill="${st.fill}" stroke="${st.stroke}" stroke-width="1.8" ${st.dash ? `stroke-dasharray="${st.dash}"` : ""} />` +
+        `<text x="${x}" y="${y - (l2 ? 3 : -4)}" text-anchor="middle" font-family="var(--mono)" font-size="10.5" font-weight="700" fill="${st.txt}">${l1}</text>` +
+        (l2 ? `<text x="${x}" y="${y + 11}" text-anchor="middle" font-family="var(--mono)" font-size="9.5" fill="${st.txt}">${l2}</text>` : "");
+
+      if (!s.rebuilt) {
+        [[215,38,110,64,""],[215,38,320,64,""],[110,94,55,122,s.treeHl.L1==="dead-drop"?"#b43b28":""],[110,94,165,122,s.treeHl.L0==="pruned"?"#cbd5e1":""],[320,94,265,122,s.treeHl.L2==="hit"?"#008764":""],[320,94,375,122,s.treeHl.L3==="pruned"?"#cbd5e1":""]].forEach(([x1,y1,x2,y2,c]) => {
+          out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c || "#94a3b8"}" stroke-width="1.6" ${c === "#cbd5e1" ? 'stroke-dasharray="4 3"' : ""} />`;
+        });
+        out += box(215, 24, 94, 28, "split x=7.5", "", nodeStyle("root", false));
+        out += box(110, 79, 90, 28, "split y=7.5", "", nodeStyle("left", false));
+        out += box(320, 79, 90, 28, "split y=8.0", "", nodeStyle("right", false));
+        [{ x: 55, li: 1, id: 1 }, { x: 165, li: 0, id: 0 }, { x: 265, li: 2, id: 2 }, { x: 375, li: 3, id: 3 }].forEach(lf => {
+          const alive = s.treeAlive[lf.li];
+          const st = alive ? nodeStyle("L" + lf.li, true) : { fill: "#fdf2f2", stroke: "#b43b28", txt: "#8c2a1b", dash: "4 2" };
+          out += box(lf.x, 142, 96, 38, `li=${lf.li}`, alive ? `id=${lf.id}` : `TOMB ✕`, st);
+        });
+      } else {
+        [[215,38,105,66],[215,38,310,64],[310,94,245,122],[310,94,370,122]].forEach(([x1,y1,x2,y2]) => {
+          out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#008764" stroke-width="1.6" />`;
+        });
+        out += box(215, 24, 94, 28, "split x=2.0", "", nodeStyle("root", false));
+        out += box(105, 85, 104, 38, "li=2 (new)", "id=4", nodeStyle("L2", true));
+        out += box(310, 79, 94, 28, "split x=7.5", "", nodeStyle("right", false));
+        out += box(245, 142, 98, 38, "li=0", "id=0", nodeStyle("L0", true));
+        out += box(370, 142, 98, 38, "li=1", "id=2", nodeStyle("L1", true));
+      }
+      $("tree-svg").innerHTML = out;
+    }
+
+    function render() {
+      const s = STEPS[idx];
+      $("cap-wrap").className = `cap-wrap ${s.tone}`;
+      $("cap-main").innerHTML = s.main;
+      $("cap-sub").textContent = s.sub;
+      $("counter").textContent = `Step ${idx + 1} / ${STEPS.length}`;
+      $("btn-code").classList.toggle("toggled", codeOpen);
+      $("ws").classList.toggle("with-code", codeOpen);
+
+      const liveCount = s.slots.filter(r => r.loc !== "Free").length;
+      $("spatial-badge").textContent = `live = ${liveCount}`;
+      $("tree-badge").textContent = `tombstones: ${s.deleted}/2 · rebuilds: ${s.rebuilds}`;
+      $("tree-badge").className = `pill ${s.deleted > 0 ? "red" : "teal"}`;
+
+      $("slot-tbody").innerHTML = s.slots.map(r => `<tr class="${r.cls}"><td>${r.id}</td><td>${r.pt}</td><td>${r.loc}</td></tr>`).join("");
+      $("free-stack").innerHTML = s.free.length === 0
+        ? `<div class="free-empty">[ empty ]</div>`
+        : s.free.map((id, i) => `<div class="free-item ${i === s.free.length - 1 ? "top" : ""}">id = ${id}</div>`).join("");
+
+      $("pend-badge").textContent = `${s.pending.length} / 3`;
+      let pHtml = "";
+      for (let i = 0; i < 3; i++) {
+        if (i < s.pending.length) {
+          const isMoved = s.mode === "remove-pending" && i === 0;
+          pHtml += `<div class="arr-cell ${isMoved ? "active" : "pend"}"><small>pos=${i}</small>id = ${s.pending[i]}</div>`;
+        } else {
+          pHtml += `<div class="arr-cell empty"><small>pos=${i}</small>—</div>`;
+        }
+      }
+      $("pending-row").innerHTML = pHtml;
+
+      $("code-block").innerHTML = CODE.map((line, i) => {
+        const active = s.hl.includes(i) ? s.hlType : "";
+        return `<div class="code-line ${active}"><span class="ln">${i}</span><span>${line.replace(/</g, "&lt;")}</span></div>`;
+      }).join("");
+
+      drawSpatial(s);
+      drawTree(s);
+      $("btn-prev").disabled = idx === 0;
+      $("btn-next").disabled = idx === STEPS.length - 1;
+      $("prog-fill").style.width = `${(idx / (STEPS.length - 1)) * 100}%`;
+    }
+
+    const go = n => { idx = Math.max(0, Math.min(STEPS.length - 1, n)); render(); };
+    $("btn-prev").onclick = () => go(idx - 1);
+    $("btn-next").onclick = () => go(idx + 1);
+    $("btn-reset").onclick = () => go(0);
+    $("btn-code").onclick = () => { codeOpen = !codeOpen; render(); };
+    $("prog-track").onclick = e => {
+      const r = $("prog-track").getBoundingClientRect();
+      go(Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (STEPS.length - 1)));
+    };
+    document.addEventListener("keydown", e => {
+      if (IS_EMBED) {
+        if (e.key === "j" || e.key === ".") go(idx + 1);
+        else if (e.key === "k" || e.key === ",") go(idx - 1);
+        else if (e.key === "c" || e.key === "C") { codeOpen = !codeOpen; render(); }
+        return;
+      }
+      if (e.key === "ArrowRight") { e.preventDefault(); go(idx + 1); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); go(idx - 1); }
+      else if (e.key === "c" || e.key === "C") { codeOpen = !codeOpen; render(); }
+    });
+    render();
+  </script>
+</body>
+</html>
