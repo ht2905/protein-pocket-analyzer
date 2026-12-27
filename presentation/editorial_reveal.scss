@@ -44,11 +44,11 @@ $code-font: "IBM Plex Mono", "JetBrains Mono", "DejaVu Sans Mono", monospace !de
 }
 
 .reveal .slides section#title-slide::after {
-  content: "1HSG (HIV-1 protease) · MK1 ligand (vermilion) · 4 Å pocket shell (teal)";
+  content: "3D point cloud · adaptive KD-Tree split planes · spherical k-NN query (q)";
   position: absolute;
   right: 4.5%;
-  bottom: 15.5%;
-  width: 40%;
+  bottom: 5.5%;
+  width: 42%;
   text-align: center;
   font-size: 0.44em;
   color: $muted-color;
@@ -86,7 +86,7 @@ $code-font: "IBM Plex Mono", "JetBrains Mono", "DejaVu Sans Mono", monospace !de
   border-top: 1.5px solid $accent;
   display: inline-block;
   width: fit-content;
-  max-width: 440px;
+  max-width: 560px;
 }
 
 .reveal #title-slide .quarto-title-author-name {
@@ -95,13 +95,20 @@ $code-font: "IBM Plex Mono", "JetBrains Mono", "DejaVu Sans Mono", monospace !de
 }
 
 /* Section breather / divider slides */
-.reveal .slides section.section-slide {
+.reveal .slides section.section-slide,
+.reveal .slides .pdf-page section.section-slide {
   display: flex !important;
-  flex-direction: column;
-  justify-content: center;
-  height: 760px;
-  min-height: 760px;
-  padding: 64px 84px;
+  flex-direction: column !important;
+  justify-content: center !important;
+  height: 760px !important;
+  min-height: 760px !important;
+  padding: 64px 84px !important;
+}
+
+.reveal .slides section.section-slide p:has(.eyebrow),
+.reveal .slides .pdf-page section.section-slide p:has(.eyebrow) {
+  order: -1;
+  margin: 0 0 8px 0;
 }
 
 .reveal .slides section.section-slide h2 {
@@ -203,50 +210,6 @@ $code-font: "IBM Plex Mono", "JetBrains Mono", "DejaVu Sans Mono", monospace !de
   color: $body-color;
 }
 
-.reveal .qr-card {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 22px;
-  padding-top: 12px;
-  border-top: 1px solid $rule-color;
-}
-
-.reveal .qr-card img {
-  width: 78px;
-  height: 78px;
-  display: block;
-  margin: 0;
-}
-
-.reveal .qr-card p {
-  margin: 0;
-  font-size: 0.58em;
-  line-height: 1.35;
-  color: $muted-color;
-}
-
-.reveal .qr-card strong {
-  color: $body-color;
-}
-
-.reveal .title-qr {
-  position: absolute;
-  right: 4.5%;
-  bottom: 2.5%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 0.44em;
-  color: $muted-color;
-}
-
-.reveal .title-qr img {
-  width: 58px;
-  height: 58px;
-  display: block;
-}
-
 /* Readable editorial body typography (>= 20-24pt equivalent on 1600x900) */
 .reveal p,
 .reveal li {
@@ -337,7 +300,8 @@ $code-font: "IBM Plex Mono", "JetBrains Mono", "DejaVu Sans Mono", monospace !de
   height: auto;
 }
 
-.reveal figcaption {
+.reveal figcaption,
+.reveal figcaption p {
   font-size: 0.54em;
   line-height: 1.38;
   color: $muted-color;
@@ -580,12 +544,76 @@ $code-font: "IBM Plex Mono", "JetBrains Mono", "DejaVu Sans Mono", monospace !de
 }
 
 .reveal iframe.widget-frame.compact {
-  height: 535px;
+  height: 585px;
 }
 
-/* Tighter chart slide with KPI row (Slide 16) */
+/* Single-line plain-English rule strip (replaces dense 3-col algo-explain + why-next) */
+.reveal .rule-strip {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 0 0 6px 0;
+  padding: 4px 0 8px 0;
+  border-bottom: 1px solid $rule-color;
+}
+
+.reveal .rule-strip p {
+  margin: 0;
+  font-size: 0.64em;
+  line-height: 1.35;
+  color: $body-color;
+}
+
+.reveal .rule-cost {
+  font-family: $code-font;
+  font-size: 0.54em;
+  font-weight: 600;
+  color: $accent;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Upfront 5-structure roadmap table */
+.reveal .slides section.roadmap-slide table {
+  font-size: 0.66em;
+  margin-top: 14px;
+}
+
+.reveal .slides section.roadmap-slide table td:first-child {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.reveal .slides section.roadmap-slide table td:last-child {
+  font-family: $code-font;
+  font-size: 0.9em;
+  white-space: nowrap;
+  color: $accent;
+}
+
+/* Tighter chart/table slide with KPI row */
 .reveal .slides section.tight-kpi-chart .kpi-strip {
-  margin: 8px 0 18px 0;
+  margin: 4px 0 14px 0;
+  gap: 24px;
+}
+
+.reveal .slides section.tight-kpi-chart .kpi {
+  padding-top: 8px;
+}
+
+.reveal .slides section.tight-kpi-chart .kpi-value {
+  font-size: 1.48em;
+  margin-bottom: 4px;
+}
+
+.reveal .slides section.tight-kpi-chart .kpi-label {
+  font-size: 0.72em;
+}
+
+.reveal .slides section.tight-kpi-chart table {
+  font-size: 0.57em;
+  margin: 6px 0;
 }
 
 .reveal .slides section.tight-kpi-chart figure img {
@@ -675,4 +703,113 @@ $code-font: "IBM Plex Mono", "JetBrains Mono", "DejaVu Sans Mono", monospace !de
 .reveal .algo-explain strong {
   color: $accent;
   font-weight: 700;
+}
+
+/* Editorial proof blocks: open top-ruled columns with monospace recurrences (no SaaS cards) */
+.reveal .proof-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 32px;
+  margin-top: 10px;
+}
+
+.reveal table + .proof-grid {
+  margin-top: 24px;
+}
+
+.reveal .proof-grid.three-col {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.reveal .proof-block {
+  border-top: 2px solid $accent;
+  padding-top: 10px;
+}
+
+.reveal .proof-block.warn {
+  border-top-color: $alert;
+}
+
+.reveal .proof-block.ochre {
+  border-top-color: $ochre;
+}
+
+.reveal .proof-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 0.72em;
+  font-weight: 700;
+  color: $body-color;
+  margin-bottom: 6px;
+}
+
+.reveal .proof-bound {
+  font-family: $code-font;
+  font-size: 0.86em;
+  font-weight: 600;
+  color: $accent;
+  white-space: nowrap;
+}
+
+.reveal .proof-block.warn .proof-bound {
+  color: $alert;
+}
+
+.reveal .proof-block.ochre .proof-bound {
+  color: $ochre;
+}
+
+.reveal .proof-eq,
+.reveal .proof-block pre {
+  font-family: $code-font;
+  font-size: 0.56em;
+  line-height: 1.42;
+  color: $body-color;
+  padding: 7px 10px;
+  margin: 6px 0 8px 0;
+  border: none;
+  border-left: 2.5px solid $accent;
+  background: rgba(27, 77, 71, 0.055);
+  box-shadow: none;
+  width: 100%;
+  box-sizing: border-box;
+  white-space: pre-wrap;
+}
+
+.reveal .proof-block pre code {
+  font-size: 1em;
+  color: $body-color;
+  padding: 0;
+  background: transparent;
+}
+
+.reveal .proof-block.warn .proof-eq,
+.reveal .proof-block.warn pre {
+  border-left-color: $alert;
+  background: rgba(180, 59, 40, 0.055);
+}
+
+.reveal .proof-block.ochre .proof-eq,
+.reveal .proof-block.ochre pre {
+  border-left-color: $ochre;
+  background: rgba(154, 99, 16, 0.06);
+}
+
+.reveal .proof-block p {
+  font-size: 0.68em;
+  font-weight: 400;
+  line-height: 1.48;
+  color: $muted-color;
+  margin: 0 0 10px 0;
+}
+
+.reveal .proof-block p:last-child {
+  margin-bottom: 0;
+}
+
+.reveal .proof-block strong {
+  color: $body-color;
 }

@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KD-Tree Range Query (q, r) & Pruning</title>
+  <style>
+    :root {
+      --bg: #ffffff; --ink: #1a2024; --muted: #526068; --subtle: #94a3b8; --rule: #d8d5ce; --soft: #f5f3ef;
+      --blue: #0072b2; --blue-bg: #e8f3fa; --blue-ink: #004c78;
+      --amber: #c26a00; --amber-bg: #fef3e2; --amber-ink: #7c3d00;
+      --teal: #008764; --teal-bg: #e6f6f1; --teal-ink: #00523d;
+      --red: #b43b28; --red-bg: #fdf2f2; --red-ink: #8c2a1b;
+      --sans: "Inter", "Fira Sans", system-ui, sans-serif;
+      --mono: "IBM Plex Mono", "Fira Code", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 12px 16px; background: var(--bg); color: var(--ink); font-family: var(--sans); line-height: 1.35; }
+    body.bg-alabaster { --bg: #faf8f5; background: #faf8f5; }
+    body.embed-mode { padding: 4px 6px; }
+    .shell { max-width: 1440px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+
+    .ctrl-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+    .cap-wrap { flex: 1; min-width: 0; border-left: 3px solid var(--blue); padding-left: 10px; }
+    .cap-wrap.ax-y { border-left-color: var(--amber); }
+    .cap-wrap.ax-z { border-left-color: var(--teal); }
+    .cap-wrap.ax-skip { border-left-color: var(--red); }
+    .cap-main { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
+    .cap-main code { font-family: var(--mono); font-size: 14.5px; color: var(--blue-ink); }
+    .cap-sub { margin: 2px 0 0; font-size: 13.5px; color: var(--muted); }
+
+    .nav-group { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .counter { font-family: var(--mono); font-size: 13px; color: var(--muted); margin-right: 4px; }
+    .btn {
+      font-family: var(--sans); font-size: 13.5px; font-weight: 600; color: var(--ink);
+      background: #ffffff; border: 1px solid var(--rule); border-radius: 4px;
+      padding: 5px 11px; cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--ink); background: var(--soft); }
+    .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn.primary { background: var(--blue); color: #ffffff; border-color: var(--blue); }
+    .btn.primary:hover:not(:disabled) { background: var(--blue-ink); border-color: var(--blue-ink); }
+    .btn.toggled { background: var(--blue-bg); border-color: var(--blue); color: var(--blue-ink); }
+
+    .workspace { display: grid; grid-template-columns: 1.12fr 0.88fr; gap: 18px; align-items: start; }
+    .workspace.with-code { grid-template-columns: 1fr 0.85fr 0.68fr; }
+    .sec-lbl { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 5px; }
+    svg { width: 100%; height: auto; display: block; }
+    #space-svg { max-height: 420px; width: auto; max-width: 100%; margin: 0 auto; }
+    #tree-svg { max-height: 175px; width: auto; max-width: 100%; margin: 0 auto; }
+
+    .rq-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+    .rq-stat { background: #ffffff; border: 1px solid var(--rule); border-radius: 4px; padding: 6px 8px; }
+    .rq-stat.skip { background: var(--red-bg); border-color: var(--red); }
+    .rq-stat.good { background: var(--teal-bg); border-color: var(--teal); }
+    .rq-stat .lbl { display: block; font-size: 10.5px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
+    .rq-stat .val { display: block; font-family: var(--mono); font-size: 14px; font-weight: 700; color: var(--ink); }
+    .rq-stat.skip .val { color: var(--red-ink); }
+    .rq-stat.good .val { color: var(--teal-ink); }
+
+    .log-table { width: 100%; border-collapse: collapse; font-size: 12.5px; border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink); }
+    .log-table th { text-align: left; padding: 4px 7px; border-bottom: 1px solid var(--ink); font-size: 11.5px; color: var(--muted); }
+    .log-table td { padding: 4px 7px; border-bottom: 1px solid var(--rule); font-family: var(--mono); }
+    .log-table tr:last-child td { border-bottom: none; }
+    .log-table tr.cur td { background: var(--amber-bg); color: var(--amber-ink); font-weight: 700; }
+    .log-table tr.done td { background: var(--teal-bg); color: var(--teal-ink); font-weight: 700; }
+
+    .code-pane { display: none; border-left: 1px solid var(--rule); padding-left: 12px; }
+    .workspace.with-code .code-pane { display: block; }
+    .code-block { font-family: var(--mono); font-size: 12px; line-height: 1.48; background: #ffffff; border: 1px solid var(--rule); border-radius: 4px; padding: 8px 0; font-variant-ligatures: none; }
+    .code-line { display: flex; gap: 8px; padding: 1px 10px; white-space: pre; }
+    .code-line .ln { color: var(--subtle); width: 16px; text-align: right; user-select: none; }
+    .code-line.hl { background: var(--blue-bg); color: var(--blue-ink); font-weight: 600; }
+    .code-line.hl-done { background: var(--teal-bg); color: var(--teal-ink); font-weight: 600; }
+
+    .prog-track { height: 4px; background: var(--rule); border-radius: 2px; cursor: pointer; overflow: hidden; }
+    .prog-fill { height: 100%; background: var(--blue); transition: width 0.2s; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="ctrl-bar">
+      <div class="cap-wrap" id="cap-wrap">
+        <p class="cap-main" id="cap-main"></p>
+        <p class="cap-sub" id="cap-sub"></p>
+      </div>
+      <div class="nav-group">
+        <span class="counter" id="counter">1 / 8</span>
+        <button class="btn" id="btn-prev" type="button">← Prev</button>
+        <button class="btn primary" id="btn-next" type="button">Next →</button>
+        <button class="btn" id="btn-reset" type="button">Reset</button>
+        <button class="btn" id="btn-code" type="button">Code</button>
+      </div>
+    </div>
+
+    <div class="prog-track" id="prog-track"><div class="prog-fill" id="prog-fill"></div></div>
+
+    <div class="workspace" id="ws">
+      <div>
+        <p class="sec-lbl">Pocket 3D — query q = (6.5, 6.5, 6.0), r = 2.6 (r² = 6.76)</p>
+        <svg id="space-svg" viewBox="0 0 480 326"></svg>
+      </div>
+      <div>
+        <div class="rq-stats">
+          <div class="rq-stat"><span class="lbl">dist² checks</span><span class="val" id="st-dist">0 / 6</span></div>
+          <div class="rq-stat skip"><span class="lbl">Pruned</span><span class="val" id="st-pruned">0</span></div>
+          <div class="rq-stat good"><span class="lbl">Hits in r</span><span class="val" id="st-hits">[]</span></div>
+        </div>
+        <p class="sec-lbl">KD-Tree Traversal (active path &amp; pruned branches)</p>
+        <svg id="tree-svg" viewBox="0 0 380 182" style="margin-bottom: 6px;"></svg>
+        <p class="sec-lbl">Wall-Distance Test (|q[axis] − split| vs r = 2.6)</p>
+        <table class="log-table">
+          <thead><tr><th>Node</th><th>Test</th><th>Verdict</th></tr></thead>
+          <tbody id="log-tbody"></tbody>
+        </table>
+      </div>
+      <aside class="code-pane">
+        <p class="sec-lbl">Range Query (0-indexed)</p>
+        <div class="code-block" id="code-block"></div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const IS_EMBED = params.has("embed");
+    if (IS_EMBED) document.body.classList.add("embed-mode");
+    if (params.get("bg") === "alabaster") document.body.classList.add("bg-alabaster");
+
+    const PTS = {
+      A0: { x: 8.5, y: 6.5, z: 7.5 }, A1: { x: 2.0, y: 2.0, z: 2.5 },
+      A2: { x: 5.5, y: 6.0, z: 5.5 }, A3: { x: 14.5, y: 7.5, z: 9.5 },
+      A4: { x: 3.0, y: 9.5, z: 4.0 }, A5: { x: 9.5, y: 5.0, z: 2.0 }
+    };
+
+    const TREE_NODES = [
+      { id: "n1", label: "x=8.5", x: 190, y: 24, ax: "x" },
+      { id: "n2", label: "y=6.0", x: 98, y: 72, ax: "y", p: "n1" },
+      { id: "l1", label: "A1", x: 46, y: 122, leaf: true, p: "n2" },
+      { id: "n3", label: "y=9.5", x: 148, y: 122, ax: "y", p: "n2" },
+      { id: "l2", label: "A2", x: 112, y: 165, leaf: true, p: "n3" },
+      { id: "l3", label: "A4", x: 184, y: 165, leaf: true, p: "n3" },
+      { id: "n4", label: "z=7.5", x: 282, y: 72, ax: "z", p: "n1" },
+      { id: "l4", label: "A5", x: 236, y: 122, leaf: true, p: "n4" },
+      { id: "n5", label: "x=14.5", x: 326, y: 122, ax: "x", p: "n4" },
+      { id: "l5", label: "A0", x: 292, y: 165, leaf: true, p: "n5" },
+      { id: "l6", label: "A3", x: 356, y: 165, leaf: true, p: "n5" }
+    ];
+    const TMAP = Object.fromEntries(TREE_NODES.map(n => [n.id, n]));
+
+    const CODE = [
+      "range_query(node, q, r, out):",
+      "  if node is Leaf(p):",
+      "    if dist2(q, p) <= r*r:",
+      "      out.push(p)",
+      "    return",
+      "  diff = q[axis] - node.split",
+      "  near, far = diff<0 ? (L,R):(R,L)",
+      "  range_query(near, q, r, out)",
+      "  if abs(diff) <= r:",
+      "    range_query(far, q, r, out)"
+    ];
+
+    const STEPS = [
+      {
+        ax: "x", codeLines: [6, 7, 8],
+        caption: "Start at Root <code>#0 (x = 8.5)</code>: <code>q.x = 6.5 &lt; 8.5</code> → descend <strong>Left</strong> (near side) first.",
+        sub: "Go straight to the leaf region containing q before testing any far branch.",
+        activeWall: { ax: "x", val: 8.5 }, deltaLine: null, prunedBoxes: [], ptRoles: {},
+        distCalls: "0 / 6", prunedCount: "0", hits: "[]",
+        curTree: "n1", visitedTree: ["n1"], prunedTree: [],
+        log: [{ n: "#0 x=8.5", t: "6.5 < 8.5", v: "go Left", cls: "cur" }]
+      },
+      {
+        ax: "y", codeLines: [6, 7, 8],
+        caption: "At <code>#1 (y = 6.0)</code>: <code>q.y = 6.5 ≥ 6.0</code> → descend <strong>Right (above)</strong> to <code>#3 (y = 9.5)</code>.",
+        sub: "Each internal node does O(1) work: one coordinate subtraction.",
+        activeWall: { ax: "y", val: 6.0 }, deltaLine: null, prunedBoxes: [], ptRoles: {},
+        distCalls: "0 / 6", prunedCount: "0", hits: "[]",
+        curTree: "n2", visitedTree: ["n1", "n2"], prunedTree: [],
+        log: [{ n: "#0 x=8.5", t: "6.5 < 8.5", v: "go Left" }, { n: "#1 y=6.0", t: "6.5 ≥ 6.0", v: "go Right", cls: "cur" }]
+      },
+      {
+        ax: "z", codeLines: [2, 3, 4],
+        caption: "At <code>#3 (y = 9.5)</code>: <code>6.5 &lt; 9.5</code> → <strong>Leaf A2</strong>: <code>dist² = 1.50 ≤ 6.76</code> → <strong>HIT!</strong>",
+        sub: "Squared distance (6.5−5.5)² + (6.5−6.0)² + (6.0−5.5)² = 1.50 skips sqrt().",
+        activeWall: { ax: "y", val: 9.5 }, deltaLine: null, prunedBoxes: [], ptRoles: { A2: "hit" },
+        distCalls: "1 / 6", prunedCount: "0", hits: "[A2]",
+        curTree: "l2", visitedTree: ["n1", "n2", "n3", "l2"], prunedTree: [],
+        log: [{ n: "#1 y=6.0", t: "6.5 ≥ 6.0", v: "go Right" }, { n: "Leaf A2", t: "d²=1.50 ≤ 6.76", v: "HIT!", cls: "done" }]
+      },
+      {
+        ax: "skip", codeLines: [9],
+        caption: "Backtrack to <code>#3 (y = 9.5)</code>: <code>|6.5 − 9.5| = 3.0 &gt; r (2.6)</code> → <strong>PRUNE A4!</strong>",
+        sub: "Every point above y = 9.5 is at distance ≥ 3.0 > 2.6 — skip entire far subtree in O(1).",
+        activeWall: { ax: "y", val: 9.5, prune: true },
+        deltaLine: { x1: 6.5, y1: 6.5, x2: 6.5, y2: 9.5, label: "Δ=3.0 > 2.6", col: "#b43b28" },
+        prunedBoxes: [{ x0: 0, x1: 8.5, y0: 9.5, y1: 12 }], ptRoles: { A2: "hit", A4: "pruned" },
+        distCalls: "1 / 6", prunedCount: "1 (A4)", hits: "[A2]",
+        curTree: "n3", visitedTree: ["n1", "n2", "n3", "l2"], prunedTree: ["l3"],
+        log: [{ n: "#3 y=9.5", t: "|6.5−9.5|=3.0 > 2.6", v: "PRUNE A4", cls: "cur" }]
+      },
+      {
+        ax: "y", codeLines: [9, 10, 2, 3],
+        caption: "Backtrack to <code>#1 (y = 6.0)</code>: <code>|6.5 − 6.0| = 0.5 ≤ 2.6</code> → must cross! <strong>A1</strong> misses (<code>d² = 52.75</code>).",
+        sub: "Sphere overlaps y = 6.0, so we check Leaf A1 to guarantee 100% exact parity with BruteForce.",
+        activeWall: { ax: "y", val: 6.0 },
+        deltaLine: { x1: 6.5, y1: 6.5, x2: 6.5, y2: 6.0, label: "Δ=0.5 ≤ 2.6", col: "#c26a00" },
+        prunedBoxes: [{ x0: 0, x1: 8.5, y0: 9.5, y1: 12 }], ptRoles: { A2: "hit", A4: "pruned", A1: "miss" },
+        distCalls: "2 / 6", prunedCount: "1 (A4)", hits: "[A2]",
+        curTree: "l1", visitedTree: ["n1", "n2", "n3", "l2", "l1"], prunedTree: ["l3"],
+        log: [{ n: "#3 y=9.5", t: "Δ=3.0 > 2.6", v: "PRUNE A4" }, { n: "#1 y=6.0", t: "Δ=0.5 ≤ 2.6", v: "cross → A1 miss", cls: "cur" }]
+      },
+      {
+        ax: "x", codeLines: [9, 10, 2, 3],
+        caption: "Backtrack to Root <code>#0 (x = 8.5)</code>: <code>Δ = 2.0 ≤ 2.6</code> → cross into <code>z = 7.5</code> → <strong>A5</strong> misses (<code>d² = 27.25</code>).",
+        sub: "At z = 7.5, |6.0 − 7.5| = 1.5 ≤ 2.6 so we also cross into x = 14.5.",
+        activeWall: { ax: "x", val: 8.5 },
+        deltaLine: { x1: 6.5, y1: 6.5, x2: 8.5, y2: 6.5, label: "Δ=2.0 ≤ 2.6", col: "#0072b2" },
+        prunedBoxes: [{ x0: 0, x1: 8.5, y0: 9.5, y1: 12 }], ptRoles: { A2: "hit", A4: "pruned", A1: "miss", A5: "miss" },
+        distCalls: "3 / 6", prunedCount: "1 (A4)", hits: "[A2]",
+        curTree: "l4", visitedTree: ["n1", "n2", "n3", "l2", "l1", "n4", "l4"], prunedTree: ["l3"],
+        log: [{ n: "#0 x=8.5", t: "Δ=2.0 ≤ 2.6", v: "cross → z=7.5", cls: "cur" }, { n: "#6 z=7.5", t: "Δz=1.5 ≤ 2.6", v: "A5 miss → #8", cls: "cur" }]
+      },
+      {
+        ax: "z", codeLines: [6, 7, 8, 2, 3, 4],
+        caption: "At <code>#8 (x = 14.5)</code>: <code>6.5 &lt; 14.5</code> → <strong>Leaf A0</strong>: <code>dist² = 6.25 ≤ 6.76</code> → <strong>HIT!</strong>",
+        sub: "Backtracking caught A0 across the root wall with zero false negatives.",
+        activeWall: { ax: "x", val: 14.5 }, deltaLine: null,
+        prunedBoxes: [{ x0: 0, x1: 8.5, y0: 9.5, y1: 12 }], ptRoles: { A2: "hit", A4: "pruned", A1: "miss", A5: "miss", A0: "hit" },
+        distCalls: "4 / 6", prunedCount: "1 (A4)", hits: "[A2, A0]",
+        curTree: "l5", visitedTree: ["n1", "n2", "n3", "l2", "l1", "n4", "l4", "n5", "l5"], prunedTree: ["l3"],
+        log: [{ n: "#8 x=14.5", t: "6.5 < 14.5", v: "go Left" }, { n: "Leaf A0", t: "d²=6.25 ≤ 6.76", v: "HIT!", cls: "done" }]
+      },
+      {
+        ax: "skip", codeLines: [9],
+        caption: "Backtrack to <code>#8 (x = 14.5)</code>: <code>|6.5 − 14.5| = 8.0 &gt; 2.6</code> → <strong>PRUNE A3!</strong> Done.",
+        sub: "Exact hits [A2, A0] in 4 / 6 checks (A4, A3 pruned). On 100k points, skips 99%+ of the tree.",
+        activeWall: { ax: "x", val: 14.5, prune: true },
+        deltaLine: { x1: 6.5, y1: 6.5, x2: 14.5, y2: 6.5, label: "Δ=8.0 > 2.6", col: "#b43b28" },
+        prunedBoxes: [{ x0: 0, x1: 8.5, y0: 9.5, y1: 12 }, { x0: 14.5, x1: 16, y0: 0, y1: 12 }],
+        ptRoles: { A2: "hit", A4: "pruned", A1: "miss", A5: "miss", A0: "hit", A3: "pruned" },
+        distCalls: "4 / 6", prunedCount: "2 (A4, A3)", hits: "[A2, A0]",
+        curTree: "n5", visitedTree: ["n1", "n2", "n3", "l2", "l1", "n4", "l4", "n5", "l5"], prunedTree: ["l3", "l6"],
+        log: [{ n: "#3 y=9.5", t: "Δ=3.0 > 2.6", v: "PRUNE A4" }, { n: "#8 x=14.5", t: "Δ=8.0 > 2.6", v: "PRUNE A3", cls: "done" }]
+      }
+    ];
+
+    let idx = Math.max(0, Math.min(STEPS.length - 1, parseInt(params.get("step") || "0", 10) || 0));
+    let codeOpen = params.get("code") === "1";
+    const $ = id => document.getElementById(id);
+
+    function svgEl(tag, attrs = {}, text = null) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      if (text !== null) el.textContent = text;
+      return el;
+    }
+
+    function drawSpace(s) {
+      const svg = $("space-svg");
+      svg.innerHTML = "";
+      const PL = 36, PT = 16, PW = 424, PH = 276;
+      const sx = x => PL + (x / 16) * PW, sy = y => PT + ((12 - y) / 12) * PH;
+      const rx = r => (r / 16) * PW, ry = r => (r / 12) * PH;
+
+      svg.appendChild(svgEl("rect", { x: sx(0), y: sy(12), width: PW, height: PH, fill: "#ffffff" }));
+      for (let gx = 0; gx <= 16; gx += 4) {
+        svg.appendChild(svgEl("line", { x1: sx(gx), y1: sy(0), x2: sx(gx), y2: sy(12), stroke: "#eef1f4" }));
+        svg.appendChild(svgEl("text", { x: sx(gx), y: sy(0) + 17, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "12", fill: "#526068" }, String(gx)));
+      }
+      for (let gy = 0; gy <= 12; gy += 4) {
+        svg.appendChild(svgEl("line", { x1: sx(0), y1: sy(gy), x2: sx(16), y2: sy(gy), stroke: "#eef1f4" }));
+        svg.appendChild(svgEl("text", { x: sx(0) - 8, y: sy(gy) + 4, "text-anchor": "end", "font-family": "var(--mono)", "font-size": "12", fill: "#526068" }, String(gy)));
+      }
+      svg.appendChild(svgEl("rect", { x: sx(0), y: sy(12), width: PW, height: PH, fill: "none", stroke: "#94a3b8", "stroke-width": "1.5" }));
+
+      for (const b of s.prunedBoxes) {
+        svg.appendChild(svgEl("rect", { x: sx(b.x0), y: sy(b.y1), width: sx(b.x1) - sx(b.x0), height: sy(b.y0) - sy(b.y1), fill: "#fdf2f2" }));
+        svg.appendChild(svgEl("text", { x: sx((b.x0 + b.x1) / 2), y: sy((b.y0 + b.y1) / 2) + 4, "text-anchor": "middle", "font-family": "var(--sans)", "font-size": "12", "font-weight": "700", fill: "#b43b28" }, "PRUNED"));
+      }
+
+      const walls = [
+        { ax: "x", val: 8.5, x0: 8.5, x1: 8.5, y0: 0, y1: 12 },
+        { ax: "y", val: 6.0, x0: 0, x1: 8.5, y0: 6.0, y1: 6.0 },
+        { ax: "y", val: 9.5, x0: 0, x1: 8.5, y0: 9.5, y1: 9.5 },
+        { ax: "x", val: 14.5, x0: 14.5, x1: 14.5, y0: 0, y1: 12 }
+      ];
+      for (const w of walls) {
+        const isAct = s.activeWall && s.activeWall.ax === w.ax && s.activeWall.val === w.val;
+        const col = isAct ? (s.activeWall.prune ? "#b43b28" : (w.ax === "x" ? "#0072b2" : "#c26a00")) : "#cbd5e1";
+        svg.appendChild(svgEl("line", { x1: sx(w.x0), y1: sy(w.y0), x2: sx(w.x1), y2: sy(w.y1), stroke: col, "stroke-width": isAct ? "3" : "1.5", "stroke-dasharray": isAct ? "none" : "5,4" }));
+        const lx = w.ax === "x" ? sx(w.val) - 4 : sx(0.4), ly = w.ax === "x" ? sy(11.3) : sy(w.val) - 4;
+        svg.appendChild(svgEl("text", { x: lx, y: ly, "text-anchor": w.ax === "x" ? "end" : "start", "font-family": "var(--mono)", "font-size": "11", "font-weight": isAct ? "700" : "500", fill: isAct ? col : "#94a3b8" }, `${w.ax}=${w.val}`));
+      }
+
+      svg.appendChild(svgEl("ellipse", { cx: sx(6.5), cy: sy(6.5), rx: rx(2.6), ry: ry(2.6), fill: "#e8f3fa", "fill-opacity": "0.35", stroke: "#0072b2", "stroke-width": "2", "stroke-dasharray": "6,4" }));
+
+      if (s.deltaLine) {
+        const d = s.deltaLine;
+        svg.appendChild(svgEl("line", { x1: sx(d.x1), y1: sy(d.y1), x2: sx(d.x2), y2: sy(d.y2), stroke: d.col, "stroke-width": "2.4" }));
+        svg.appendChild(svgEl("text", { x: sx((d.x1 + d.x2) / 2), y: sy((d.y1 + d.y2) / 2) - 8, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "12", "font-weight": "700", fill: d.col, "paint-order": "stroke", stroke: "#ffffff", "stroke-width": "3.5" }, d.label));
+      }
+
+      for (const [id, p] of Object.entries(PTS)) {
+        const role = s.ptRoles[id] || "base";
+        const st = { base: { fill: "#ffffff", stroke: "#475569", tc: "#1a2024" }, hit: { fill: "#e6f6f1", stroke: "#008764", tc: "#00523d" }, miss: { fill: "#f3f4f6", stroke: "#9ca3af", tc: "#6b7280" }, pruned: { fill: "#fdf2f2", stroke: "#b43b28", tc: "#8c2a1b" } }[role];
+        svg.appendChild(svgEl("circle", { cx: sx(p.x), cy: sy(p.y), r: role === "hit" ? "14" : "12", fill: st.fill, stroke: st.stroke, "stroke-width": role === "hit" || role === "pruned" ? "2.6" : "1.6" }));
+        svg.appendChild(svgEl("text", { x: sx(p.x), y: sy(p.y) + 4, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "11.5", "font-weight": "700", fill: st.tc }, role === "pruned" ? `${id}×` : id));
+      }
+      svg.appendChild(svgEl("circle", { cx: sx(6.5), cy: sy(6.5), r: "6.5", fill: "#0072b2", stroke: "#ffffff", "stroke-width": "2" }));
+      svg.appendChild(svgEl("text", { x: sx(6.5) - 10, y: sy(6.5) - 10, "text-anchor": "end", "font-family": "var(--mono)", "font-size": "13", "font-weight": "700", fill: "#004c78" }, "q"));
+    }
+
+    function drawTree(s) {
+      const svg = $("tree-svg");
+      svg.innerHTML = "";
+      const vis = new Set(s.visitedTree || []), prn = new Set(s.prunedTree || []);
+      for (const n of TREE_NODES) {
+        if (!n.p) continue;
+        const p = TMAP[n.p], isPruned = prn.has(n.id), isVis = vis.has(n.id);
+        svg.appendChild(svgEl("line", { x1: p.x, y1: p.y + 11, x2: n.x, y2: n.y - 11, stroke: isPruned ? "#b43b28" : (isVis ? "#1a2024" : "#d1d5db"), "stroke-width": isPruned || isVis ? "2" : "1.3", "stroke-dasharray": isPruned ? "4,3" : "none" }));
+        if (isPruned) {
+          const mx = (p.x + n.x) / 2, my = (p.y + n.y) / 2;
+          svg.appendChild(svgEl("circle", { cx: mx, cy: my, r: "7", fill: "#faf8f5" }));
+          svg.appendChild(svgEl("text", { x: mx, y: my + 4, "text-anchor": "middle", "font-family": "var(--sans)", "font-size": "12", "font-weight": "700", fill: "#b43b28" }, "×"));
+        }
+      }
+      for (const n of TREE_NODES) {
+        const isCur = n.id === s.curTree, isPruned = prn.has(n.id), isVis = vis.has(n.id);
+        const ptRole = n.leaf ? (s.ptRoles[n.label] || "base") : null;
+        let bg = "#ffffff", col = "#cbd5e1", tc = "#9ca3af", sw = "1.3";
+        if (isPruned) { bg = "#fdf2f2"; col = "#b43b28"; tc = "#8c2a1b"; sw = "2.2"; }
+        else if (n.leaf && ptRole === "hit") { bg = "#e6f6f1"; col = "#008764"; tc = "#00523d"; sw = "2.4"; }
+        else if (n.leaf && ptRole === "miss") { bg = "#f3f4f6"; col = "#9ca3af"; tc = "#6b7280"; sw = "1.5"; }
+        else if (isVis) {
+          col = n.ax === "x" ? "#0072b2" : (n.ax === "y" ? "#c26a00" : "#008764");
+          bg = n.ax === "x" ? "#e8f3fa" : (n.ax === "y" ? "#fef3e2" : "#e6f6f1");
+          tc = "#1a2024"; sw = isCur ? "2.8" : "1.7";
+        }
+        if (isCur && !isPruned) sw = "2.8";
+        const w = n.leaf ? 38 : 54;
+        svg.appendChild(svgEl("rect", { x: n.x - w / 2, y: n.y - 11, width: w, height: 22, rx: "4", fill: bg, stroke: col, "stroke-width": sw }));
+        svg.appendChild(svgEl("text", { x: n.x, y: n.y + 4, "text-anchor": "middle", "font-family": "var(--mono)", "font-size": "11", "font-weight": "700", fill: tc }, isPruned ? `${n.label}×` : n.label));
+      }
+    }
+
+    function render() {
+      const s = STEPS[idx];
+      $("cap-wrap").className = `cap-wrap ax-${s.ax}`;
+      $("cap-main").innerHTML = s.caption;
+      $("cap-sub").textContent = s.sub;
+      $("counter").textContent = `Step ${idx + 1} / ${STEPS.length}`;
+      $("btn-code").classList.toggle("toggled", codeOpen);
+      $("ws").classList.toggle("with-code", codeOpen);
+      drawSpace(s);
+      drawTree(s);
+      $("st-dist").textContent = s.distCalls;
+      $("st-pruned").textContent = s.prunedCount;
+      $("st-hits").textContent = s.hits;
+      $("log-tbody").innerHTML = s.log.map(r => `<tr class="${r.cls || ""}"><td>${r.n}</td><td>${r.t}</td><td>${r.v}</td></tr>`).join("");
+      const hl = new Set(s.codeLines);
+      $("code-block").innerHTML = CODE.map((line, i) => {
+        const esc = line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const cls = hl.has(i + 1) ? (s.ax === "z" ? "code-line hl-done" : "code-line hl") : "code-line";
+        return `<div class="${cls}"><span class="ln">${i + 1}</span><span>${esc}</span></div>`;
+      }).join("");
+      $("btn-prev").disabled = idx === 0;
+      $("btn-next").disabled = idx === STEPS.length - 1;
+      $("prog-fill").style.width = `${(idx / (STEPS.length - 1)) * 100}%`;
+    }
+
+    const go = n => { idx = Math.max(0, Math.min(STEPS.length - 1, n)); render(); };
+    $("btn-prev").onclick = () => go(idx - 1);
+    $("btn-next").onclick = () => go(idx + 1);
+    $("btn-reset").onclick = () => go(0);
+    $("btn-code").onclick = () => { codeOpen = !codeOpen; render(); };
+    $("prog-track").onclick = e => {
+      const r = $("prog-track").getBoundingClientRect();
+      go(Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (STEPS.length - 1)));
+    };
+    document.addEventListener("keydown", e => {
+      if (IS_EMBED) {
+        if (e.key === "j" || e.key === ".") go(idx + 1);
+        else if (e.key === "k" || e.key === ",") go(idx - 1);
+        else if (e.key === "c" || e.key === "C") { codeOpen = !codeOpen; render(); }
+        return;
+      }
+      if (e.key === "ArrowRight") { e.preventDefault(); go(idx + 1); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); go(idx - 1); }
+      else if (e.key === "c" || e.key === "C") { codeOpen = !codeOpen; render(); }
+    });
+    render();
+  </script>
+</body>
+</html>
