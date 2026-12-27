@@ -4,7 +4,7 @@ use protein_pocket_analyzer::contact_graph::{Dsu, build_contact_graph};
 use protein_pocket_analyzer::datagen::{Rng, clustered_points};
 use protein_pocket_analyzer::pdb::{load_pdb, positions};
 use protein_pocket_analyzer::{
-    BruteForce, DynamicKdTree, HashGrid, KdTree, Point3, QueryStats, SpatialIndex, UniformGrid,
+    BruteForce, DynamicKdTree, KdTree, Point3, QueryStats, SpatialIndex, UniformGrid,
 };
 
 #[test]
@@ -13,13 +13,13 @@ fn contact_graph_matches_across_all_indices_synthetic() {
     let pts = clustered_points(250, 5, &mut rng);
     let bf = BruteForce::build(&pts);
     let ug = UniformGrid::with_cell_size(&pts, 4.0);
-    let hg = HashGrid::from_points(&pts, 4.0);
     let kd = KdTree::build(&pts);
     let dkd = DynamicKdTree::from_points(&pts);
 
     let (bf_edges, bf_sum) = build_contact_graph(&pts, &bf, 4.0);
-    for idx in [&ug as &dyn SpatialIndex, &hg, &kd, &dkd] {
-        let (edges, sum) = build_contact_graph(&pts, idx, 4.0);
+    for idx in [&ug as &dyn SpatialIndex, &kd, &dkd] {
+        let (mut edges, sum) = build_contact_graph(&pts, idx, 4.0);
+        edges.sort_unstable(); // hit order is index-specific
         assert_eq!(edges, bf_edges);
         assert_eq!(sum.num_edges, bf_sum.num_edges);
         assert_eq!(sum.component_sizes, bf_sum.component_sizes);
@@ -41,8 +41,10 @@ fn contact_graph_matches_on_real_1hsg() {
     let kd = KdTree::build(&pts);
 
     let (bf_edges, bf_sum) = build_contact_graph(&pts, &bf, 4.0);
-    let (ug_edges, ug_sum) = build_contact_graph(&pts, &ug, 4.0);
-    let (kd_edges, kd_sum) = build_contact_graph(&pts, &kd, 4.0);
+    let (mut ug_edges, ug_sum) = build_contact_graph(&pts, &ug, 4.0);
+    let (mut kd_edges, kd_sum) = build_contact_graph(&pts, &kd, 4.0);
+    ug_edges.sort_unstable();
+    kd_edges.sort_unstable();
 
     assert_eq!(ug_edges, bf_edges);
     assert_eq!(kd_edges, bf_edges);

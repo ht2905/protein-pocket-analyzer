@@ -1,10 +1,9 @@
-//! Shared dynamic-index contract suite for `HashGrid` and `DynamicKdTree`,
-//! plus index-specific regression tests (cell strategies, ghost-ID safety, rebuilds).
+//! Dynamic-index contract suite for `DynamicKdTree`, plus its regression tests
+//! (ghost-ID safety, rebuilds).
 
 use protein_pocket_analyzer::datagen::Rng;
 use protein_pocket_analyzer::{
-    BruteForce, DynamicIndex, DynamicKdTree, HashGrid, Point3, QueryStats, SpatialIndex,
-    UniformGrid,
+    BruteForce, DynamicIndex, DynamicKdTree, Point3, QueryStats, SpatialIndex,
 };
 
 trait DynamicTestIndex: DynamicIndex {
@@ -13,25 +12,6 @@ trait DynamicTestIndex: DynamicIndex {
     fn point_at(&self, id: u32) -> Option<Point3>;
     fn mem_bytes(&self) -> usize;
     fn check_extra_invariants(&self, live: usize);
-}
-
-impl DynamicTestIndex for HashGrid {
-    fn live_len(&self) -> usize {
-        self.len()
-    }
-    fn is_live_empty(&self) -> bool {
-        self.is_empty()
-    }
-    fn point_at(&self, id: u32) -> Option<Point3> {
-        self.point(id)
-    }
-    fn mem_bytes(&self) -> usize {
-        self.memory_bytes()
-    }
-    fn check_extra_invariants(&self, live: usize) {
-        assert!(self.num_cells() <= live);
-        assert_eq!(self.num_cells() == 0, live == 0);
-    }
 }
 
 impl DynamicTestIndex for DynamicKdTree {
@@ -55,9 +35,11 @@ impl DynamicTestIndex for DynamicKdTree {
     }
 }
 
+/// Radius-query hits, sorted by id (indices return them in any order).
 fn query<I: SpatialIndex>(idx: &I, q: Point3, r: f32) -> Vec<u32> {
     let mut out = vec![999];
     idx.radius_query(q, r, &mut out, &mut QueryStats::default());
+    out.sort_unstable();
     out
 }
 
@@ -195,6 +177,7 @@ fn run_shared_contract<I: DynamicTestIndex>(make_empty: impl Fn() -> I) {
         let mut s = QueryStats::default();
         let mut out = Vec::new();
         idx.radius_query(Point3::default(), 2.0, &mut out, &mut s);
+        out.sort_unstable();
         assert_eq!(out, vec![0, 1, 2]);
         assert!(s.dist_sq_calls >= 3 && s.dist_sq_calls <= 10);
         assert!(s.nodes_or_cells_visited >= 1);
@@ -219,106 +202,9 @@ fn run_shared_contract<I: DynamicTestIndex>(make_empty: impl Fn() -> I) {
 }
 
 #[test]
-fn hash_grid_shared_contract_and_mixed_ops() {
-    run_shared_contract(|| HashGrid::new(3.0));
-    for cell_size in [1.5f32, 4.0, 9.0] {
-        run_mixed_ops(
-            HashGrid::new(cell_size),
-            0xD1CE ^ cell_size.to_bits() as u64,
-        );
-    }
-}
-
-#[test]
 fn dynamic_kdtree_shared_contract_and_mixed_ops() {
     run_shared_contract(DynamicKdTree::new);
     run_mixed_ops(DynamicKdTree::new(), 0xD1CE_CAFE);
-}
-
-// ---------------------------------------------------------------------------
-// HashGrid-specific tests
-// ---------------------------------------------------------------------------
-
-#[test]
-fn hash_grid_from_points_matches_uniform_grid_and_bruteforce() {
-    let mut rng = Rng::new(42);
-    let pts: Vec<Point3> = (0..1500).map(|_| rng.point(-25.0, 25.0)).collect();
-    let brute = BruteForce::build(&pts);
-    for r in [1.0f32, 3.0, 5.0, 8.0] {
-        for cs in [r / 2.0, r, 2.0 * r] {
-            let hg = HashGrid::from_points(&pts, cs);
-            let ug = UniformGrid::with_cell_size(&pts, cs);
-            for _ in 0..40 {
-                let q = rng.point(-30.0, 30.0);
-                let (mut a, mut b, mut c) = (Vec::new(), Vec::new(), Vec::new());
-                let mut s = QueryStats::default();
-                hg.radius_query(q, r, &mut a, &mut s);
-                ug.radius_query(q, r, &mut b, &mut s);
-                brute.radius_query(q, r, &mut c, &mut s);
-                assert_eq!(a, c, "HashGrid vs BruteForce r={r} cs={cs}");
-                assert_eq!(b, c, "UniformGrid vs BruteForce r={r} cs={cs}");
-            }
-        }
-    }
-}
-
-#[test]
-fn hash_grid_cell_boundaries_negative_coordinates_and_exact_radius() {
-    let mut g = HashGrid::new(1.0);
-    let pts = [
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(-1.0, 0.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-        Point3::new(-3.0, -4.0, 0.0),
-        Point3::new(3.0, 4.0, 0.0),
-        Point3::new(-0.0, -2.0, -1.0),
-        Point3::new(-1e-7, 0.0, 0.0),
-    ];
-    let slots: Vec<Option<Point3>> = pts.iter().map(|&p| Some(p)).collect();
-    for &p in &pts {
-        g.insert(p);
-    }
-    for q in [Point3::default(), Point3::new(-1.0, 0.0, 0.0)] {
-        for r in [0.0f32, 1.0, 5.0, 5.0 - 1e-6, 5.000001] {
-            assert_eq!(query(&g, q, r), oracle(&slots, q, r), "q={q:?} r={r}");
-        }
-    }
-    assert!(query(&g, Point3::default(), 5.0).contains(&4));
-    assert!(query(&g, Point3::default(), 5.0).contains(&3));
-}
-
-#[test]
-fn hash_grid_huge_radius_uses_occupied_cell_strategy() {
-    let mut g = HashGrid::new(1.0);
-    g.insert(Point3::new(-500.0, 0.0, 0.0));
-    g.insert(Point3::new(500.0, 0.0, 0.0));
-    let mut s = QueryStats::default();
-    let mut out = Vec::new();
-    g.radius_query(Point3::default(), 1e9, &mut out, &mut s);
-    assert_eq!(out, vec![0, 1]);
-    assert_eq!(s.nodes_or_cells_visited, 2);
-    assert_eq!(query(&g, Point3::default(), f32::INFINITY), vec![0, 1]);
-}
-
-#[test]
-fn hash_grid_far_points_use_few_cells() {
-    let mut g = HashGrid::new(4.0);
-    g.insert(Point3::new(-1.0e6, 2.0e6, 3.0e5));
-    g.insert(Point3::new(1.0e6, -2.0e6, 0.0));
-    assert_eq!(g.num_cells(), 2);
-    assert_eq!(query(&g, Point3::new(1.0e6, -2.0e6, 1.0), 2.0), vec![1]);
-}
-
-#[test]
-#[should_panic(expected = "non-finite")]
-fn hash_grid_insert_nan_panics() {
-    HashGrid::new(1.0).insert(Point3::new(f32::NAN, 0.0, 0.0));
-}
-
-#[test]
-#[should_panic(expected = "non-finite or its cell index")]
-fn hash_grid_insert_huge_coordinate_panics() {
-    HashGrid::new(1.0).insert(Point3::new(1e30, 0.0, 0.0));
 }
 
 // ---------------------------------------------------------------------------
@@ -371,15 +257,11 @@ fn dynamic_kdtree_rebuild_counter_and_tombstone_filtering() {
         t.insert(rng.point(0.0, 20.0));
     }
     assert!(t.deleted_in_tree() > 0 && t.pending_len() > 0);
-    // In-place compacted query must stay strictly sorted and match brute force.
-    let mut out = Vec::new();
-    t.radius_query(
-        Point3::new(10.0, 10.0, 10.0),
-        12.0,
-        &mut out,
-        &mut QueryStats::default(),
-    );
-    assert!(out.windows(2).all(|w| w[0] < w[1]));
+    // In-place compacted query must match brute force over the live atoms (the
+    // 20 inserts reused the 20 freed ids, so there are still 200 slots).
+    let slots: Vec<Option<Point3>> = (0..200).map(|id| t.point(id)).collect();
+    let q = Point3::new(10.0, 10.0, 10.0);
+    assert_eq!(query(&t, q, 12.0), oracle(&slots, q, 12.0));
 
     // Trigger pending-buffer rebuild (64 total pending inserts).
     for _ in 0..44 {

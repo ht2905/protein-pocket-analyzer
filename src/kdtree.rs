@@ -352,9 +352,9 @@ impl KdTree {
         }
     }
 
-    /// Unsorted radius search into `out` (used directly by `DynamicKdTree` to
-    /// avoid a temporary allocation and double sort).
-    pub(crate) fn query_unsorted<T: Tracer>(
+    /// The query body behind `radius_query` and its traced variant. Results are
+    /// local atom indices of this tree in leaf visiting order, not sorted.
+    pub(crate) fn query<T: Tracer>(
         &self,
         q: Point3,
         r: f32,
@@ -369,20 +369,6 @@ impl KdTree {
         let r_sq = r * r;
         let root = T::cell(|| Aabb::of_points(self.points.iter().copied()));
         self.radius_search(0, q, r_sq, out, stats, tracer, root, 0);
-    }
-
-    /// The query body behind `radius_query` and its traced variant. Results
-    /// are local atom indices of this tree, sorted.
-    pub(crate) fn query<T: Tracer>(
-        &self,
-        q: Point3,
-        r: f32,
-        out: &mut Vec<u32>,
-        stats: &mut QueryStats,
-        tracer: &mut T,
-    ) {
-        self.query_unsorted(q, r, out, stats, tracer);
-        out.sort_unstable();
     }
 }
 
@@ -428,6 +414,7 @@ mod tests {
         let mut out = Vec::new();
         let mut stats = QueryStats::default();
         tree.radius_query(Point3::default(), 5.0, &mut out, &mut stats);
+        out.sort_unstable();
         assert_eq!(out, vec![0, 1]);
     }
 
@@ -472,6 +459,7 @@ mod tests {
             let mut out = Vec::new();
             let mut stats = QueryStats::default();
             tree.radius_query(p, 0.0, &mut out, &mut stats);
+            out.sort_unstable();
             assert_eq!(out, (0..10).collect::<Vec<u32>>());
             tree.knn_query(p, 4, &mut out, &mut stats);
             assert_eq!(out, vec![0, 1, 2, 3]);

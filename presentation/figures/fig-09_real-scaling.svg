@@ -441,27 +441,6 @@ z
      <use xlink:href="#m1d4efbce09" x="367.170294" y="72.178631" style="fill: #7b8794; stroke: #7b8794"/>
     </g>
    </g>
-   <g id="line2d_48">
-    <path d="M 57.579166 264.160771 
-L 160.776208 260.758126 
-L 263.973251 265.227684 
-L 367.170294 266.131646 
-" clip-path="url(#p9555185444)" style="fill: none; stroke: #c26a00; stroke-width: 2.3; stroke-linecap: square"/>
-    <defs>
-     <path id="m54f81428b3" d="M -3.75 3.75 
-L 3.75 3.75 
-L 3.75 -3.75 
-L -3.75 -3.75 
-z
-" style="stroke: #c26a00; stroke-linejoin: miter"/>
-    </defs>
-    <g clip-path="url(#p9555185444)">
-     <use xlink:href="#m54f81428b3" x="57.579166" y="264.160771" style="fill: #c26a00; stroke: #c26a00; stroke-linejoin: miter"/>
-     <use xlink:href="#m54f81428b3" x="160.776208" y="260.758126" style="fill: #c26a00; stroke: #c26a00; stroke-linejoin: miter"/>
-     <use xlink:href="#m54f81428b3" x="263.973251" y="265.227684" style="fill: #c26a00; stroke: #c26a00; stroke-linejoin: miter"/>
-     <use xlink:href="#m54f81428b3" x="367.170294" y="266.131646" style="fill: #c26a00; stroke: #c26a00; stroke-linejoin: miter"/>
-    </g>
-   </g>
    <g id="line2d_49">
     <path d="M 57.579166 246.956543 
 L 160.776208 244.641693 
@@ -835,19 +814,6 @@ L 780.770294 72.178631
      <use xlink:href="#m1d4efbce09" x="780.770294" y="72.178631" style="fill: #7b8794; stroke: #7b8794"/>
     </g>
    </g>
-   <g id="line2d_89">
-    <path d="M 471.179166 249.936598 
-L 574.376208 248.160333 
-L 677.573251 242.933513 
-L 780.770294 244.525891 
-" clip-path="url(#paa6bd6fe73)" style="fill: none; stroke: #c26a00; stroke-width: 2.3; stroke-linecap: square"/>
-    <g clip-path="url(#paa6bd6fe73)">
-     <use xlink:href="#m54f81428b3" x="471.179166" y="249.936598" style="fill: #c26a00; stroke: #c26a00; stroke-linejoin: miter"/>
-     <use xlink:href="#m54f81428b3" x="574.376208" y="248.160333" style="fill: #c26a00; stroke: #c26a00; stroke-linejoin: miter"/>
-     <use xlink:href="#m54f81428b3" x="677.573251" y="242.933513" style="fill: #c26a00; stroke: #c26a00; stroke-linejoin: miter"/>
-     <use xlink:href="#m54f81428b3" x="780.770294" y="244.525891" style="fill: #c26a00; stroke: #c26a00; stroke-linejoin: miter"/>
-    </g>
-   </g>
    <g id="line2d_90">
     <path d="M 471.179166 264.546193 
 L 574.376208 253.702909 
@@ -885,7 +851,7 @@ L 780.770294 261.695086
    </g>
   </g>
   <g id="legend_1">
-   <g id="line2d_92">
+   <g id="line2d_92" transform="translate(48.355781 0)">
     <path d="M 217.629141 17.896875 
 L 228.129141 17.896875 
 L 238.629141 17.896875 
@@ -894,22 +860,10 @@ L 238.629141 17.896875
      <use xlink:href="#m1d4efbce09" x="228.129141" y="17.896875" style="fill: #7b8794; stroke: #7b8794"/>
     </g>
    </g>
-   <g id="text_24">
+   <g id="text_24" transform="translate(48.355781 0)">
     <text style="font-size: 10.5px; font-family: 'Inter', 'IBM Plex Sans', 'Liberation Sans', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #1a2024" x="247.029141" y="21.571875" transform="rotate(-0 247.029141 21.571875)">BruteForce</text>
    </g>
-   <g id="line2d_93">
-    <path d="M 322.492969 17.896875 
-L 332.992969 17.896875 
-L 343.492969 17.896875 
-" style="fill: none; stroke: #c26a00; stroke-width: 2.3; stroke-linecap: square"/>
-    <g>
-     <use xlink:href="#m54f81428b3" x="332.992969" y="17.896875" style="fill: #c26a00; stroke: #c26a00; stroke-linejoin: miter"/>
-    </g>
-   </g>
-   <g id="text_25">
-    <text style="font-size: 10.5px; font-family: 'Inter', 'IBM Plex Sans', 'Liberation Sans', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #1a2024" x="351.892969" y="21.571875" transform="rotate(-0 351.892969 21.571875)">HashGrid</text>
-   </g>
-   <g id="line2d_94">
+   <g id="line2d_94" transform="translate(-48.355781 0)">
     <path d="M 419.204531 17.896875 
 L 429.704531 17.896875 
 L 440.204531 17.896875 
@@ -918,10 +872,10 @@ L 440.204531 17.896875
      <use xlink:href="#mb948332aa2" x="429.704531" y="17.896875" style="fill: #0072b2; stroke: #0072b2; stroke-linejoin: miter"/>
     </g>
    </g>
-   <g id="text_26">
+   <g id="text_26" transform="translate(-48.355781 0)">
     <text style="font-size: 10.5px; font-family: 'Inter', 'IBM Plex Sans', 'Liberation Sans', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #1a2024" x="448.604531" y="21.571875" transform="rotate(-0 448.604531 21.571875)">KdTree</text>
    </g>
-   <g id="line2d_95">
+   <g id="line2d_95" transform="translate(-48.355781 0)">
     <path d="M 504.877969 17.896875 
 L 515.377969 17.896875 
 L 525.877969 17.896875 
@@ -930,7 +884,7 @@ L 525.877969 17.896875
      <use xlink:href="#m237c930257" x="515.377969" y="17.896875" style="fill: #1b4d47; stroke: #1b4d47; stroke-linejoin: miter"/>
     </g>
    </g>
-   <g id="text_27">
+   <g id="text_27" transform="translate(-48.355781 0)">
     <text style="font-size: 10.5px; font-family: 'Inter', 'IBM Plex Sans', 'Liberation Sans', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #1a2024" x="534.277969" y="21.571875" transform="rotate(-0 534.277969 21.571875)">UniformGrid</text>
    </g>
   </g>

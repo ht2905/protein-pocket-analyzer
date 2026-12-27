@@ -1,6 +1,6 @@
 ---
 title: "Protein pocket geometry as 3D proximity search"
-subtitle: "Comparing UniformGrid, HashGrid, KD-Tree, and DynamicKdTree on real atom coordinates"
+subtitle: "Comparing UniformGrid, KD-Tree, and DynamicKdTree on real atom coordinates"
 author:
   - "Trần Quốc Hoàng (BTBTWE24036)"
   - "Nguyễn Phước Lộc (ITCSIU24051)"
@@ -70,7 +70,7 @@ You do not need a biology background for this talk. In software terms, a protein
 [Same 27,664 contact edges, 83× fewer distance checks.]{.hook-punchline .fragment}
 
 ::: {.notes}
-On real hemoglobin (4HHB, 4,558 atoms), checking every pair within 4 Å takes 20.8 million distance checks by brute force (22.0 ms). With UniformGrid, it takes 251k checks (3.2 ms) and returns the exact same 27,664 contact edges. That gap is the reason we built and benchmarked five spatial indices.
+On real hemoglobin (4HHB, 4,558 atoms), checking every pair within 4 Å takes 20.8 million distance checks by brute force (22.0 ms). With UniformGrid, it takes 251k checks (3.2 ms) and returns the exact same 27,664 contact edges. That gap is the reason we built and benchmarked four spatial indices.
 :::
 
 ## Every pocket question reduces to three 3D neighbor queries
@@ -82,13 +82,13 @@ On real hemoglobin (4HHB, 4,558 atoms), checking every pair within 4 Å takes 20
 ![](figures/fig-01_pipeline.svg){fig-align="center"}
 
 ::: {.incremental}
-- **Shared contract:** Five Rust indices implement exact `radius_query` and match `BruteForce` on every benchmark query.
+- **Shared contract:** Four Rust indices implement exact `radius_query` and match `BruteForce` on every benchmark query.
 - **Two metrics:** Count `dist²` evaluations (hardware-independent) alongside warm-cache wall-clock latency.
 - **Real scale:** Four structures from `1HSG` (1,559 atoms) to ribosome `4V5D` (296,042 atoms).
 :::
 
 ::: {.notes}
-All five indices live behind one Rust trait, SpatialIndex, so comparisons stay fair. We parse real PDB and mmCIF coordinates into a flat 3D point cloud, then run radius queries, exact k-NN, and a 4 Å contact graph grouped with Union-Find. Every query compares squared distances to avoid square roots, and every run verifies exact output parity against BruteForce.
+All four indices live behind one Rust trait, SpatialIndex, so comparisons stay fair. We parse real PDB and mmCIF coordinates into a flat 3D point cloud, then run radius queries, exact k-NN, and a 4 Å contact graph grouped with Union-Find. Every query compares squared distances to avoid square roots, and every run verifies exact output parity against BruteForce.
 :::
 
 ## Where dynamic insert and delete actually apply on 3D atoms
@@ -99,8 +99,8 @@ All five indices live behind one Rust trait, SpatialIndex, so comparisons stay f
 
 | Use case | What happens to the 3D points | Best fit |
 | :--- | :--- | :--- |
-| **Ligand / fragment placement & clash checking** *(primary)* | Insert candidate atoms into a fixed pocket, call `radius_query` for steric clashes or contacts, and delete if rejected. | `HashGrid` / `DynamicKdTree` |
-| **Local side-chain edits & solvent toggling** *(secondary)* | Replace one residue's side chain (e.g., alanine scanning) or toggle waters/ions on a mostly fixed scaffold. | `DynamicKdTree` / `HashGrid` |
+| **Ligand / fragment placement & clash checking** *(primary)* | Insert candidate atoms into a fixed pocket, call `radius_query` for steric clashes or contacts, and delete if rejected. | `DynamicKdTree` |
+| **Local side-chain edits & solvent toggling** *(secondary)* | Replace one residue's side chain (e.g., alanine scanning) or toggle waters/ions on a mostly fixed scaffold. | `DynamicKdTree` |
 | **Frozen PDB reads & full MD** *(caveat)* | A single frozen PDB needs zero edits; in full MD where almost every atom moves per step, engines rebuild cell lists instead of using tombstones. | `UniformGrid` / cell-list rebuild |
 
 ::: {.slide-note}
@@ -170,7 +170,7 @@ BruteForce is our baseline and correctness oracle. It takes zero extra index mem
 
 **How:** Clamp `[q − r, q + r]³`; drop slabs once `gap² > r²`.
 
-**Cost:** **O(1 + k log k)** expected; **O(n)** worst.
+**Cost:** **O(1 + k)** expected; **O(n)** worst.
 :::
 
 <iframe class="widget-frame compact" src="widgets/grid_aabb.html?embed=1&bg=alabaster" title="Interactive Spatial Grid AABB Pruning Playground" loading="lazy"></iframe>
@@ -205,34 +205,6 @@ BruteForce wastes time scanning atoms far across the protein. UniformGrid cuts s
 
 ::: {.notes}
 A naive grid gives every cell its own heap-allocated Vec. On the 4V5D ribosome, that scatters tens of thousands of tiny buffers in memory. Our CSR build packs everything into two flat arrays in two linear passes: pass one counts atoms per cell and runs a prefix sum into cell_start; pass two scatters each atom into atom_ids. A0 and A5 start far apart in the input array but end up adjacent in cell (2, 1). Always use floor(), never raw `as i32`, on negative PDB coordinates.
-:::
-
-## HashGrid supports unbounded coordinates and O(1) edits
-
-::: {.eyebrow-row}
-[1. Context · [2. Grids]{.crumb-active} · 3. Trees · 4. Results · 5. Demo]{}
-:::
-
-::: {.why-next}
-**What breaks `UniformGrid`:** Moving atoms or coordinates outside the box force a full rebuild.
-:::
-
-::: {.algo-explain}
-**Idea:** `HashMap<(ix, iy, iz), Vec<u32>>` of occupied cells only.
-
-**How:** LIFO `free[]` recycles IDs; `swap_remove` inside buckets.
-
-**Cost:** **O(1)** insert, **O(cell pop)** remove, zero rebuilds.
-:::
-
-<iframe class="widget-frame compact" src="widgets/hashgrid.html?embed=1&bg=alabaster" title="Interactive HashGrid Playground" loading="lazy"></iframe>
-
-::: {.slide-note}
-**Why dynamic edits?** Placing/removing a ligand fragment to check clashes, toggling waters/ions, or local side-chain edits (not full frozen PDB reads). Click empty space to **insert**; click an atom to **remove**.
-:::
-
-::: {.notes}
-For a single frozen PDB read once, UniformGrid is enough. Dynamic insert and delete make sense when a small subset of atoms changes inside a fixed pocket: placing a ligand fragment atom by atom to check steric clashes and pulling it back out if it collides, toggling waters or ions, or editing one residue's side chain. HashGrid hashes only occupied cells, so edits stay local with zero rebuilds. The trade-off is hashing overhead during queries.
 :::
 
 ## From flat grids to hierarchical trees {.section-slide}
@@ -426,20 +398,19 @@ All-pairs contact graphs turn every atom into a query, which hurts BruteForce qu
 | Workload | Best index | Why it wins |
 | :--- | :--- | :--- |
 | **Static, frozen PDB** (`r` fixed) | `UniformGrid` (CSR) | O(1) cell lookup, contiguous memory, **1,072×** faster on `4V5D` |
-| **Dynamic, unbounded or edit-heavy** | `HashGrid` | O(1) insert, zero rebuilds (0 vs. 15 on 50/25/25 stream) |
 | **Elongated / skewed or exact *k*-NN** | `KdTree` (`LongestSpread`) | Adapts splits to spread; **3.3×** fewer checks on `needle` |
 | **Mostly fixed pocket, occasional edits** | `DynamicKdTree` | Tombstones + pending buffer amortize local edits (e.g., fragment checks) |
 | **Tiny *n* or verification baseline** | `BruteForce` | Zero preprocessing, exact parity oracle for every index |
 
 ::: {.guide-note}
-**Limits & what surprised us:** `HashGrid` beat `DynamicKdTree` on uniform dynamic workloads (16.96 ms vs. 211.05 ms on 50/25/25). Globular proteins are kinder to `UniformGrid` than synthetic `needle` or `clustered` clouds. Timings are single-threaded and warm-cache; `BruteForce` contact graph is omitted on `1AON`/`4V5D`, and in full MD engines rebuild cell lists instead of using tombstones.
+**Limits & what surprised us:** Globular proteins are kinder to `UniformGrid` than synthetic `needle` or `clustered` clouds. Timings are single-threaded and warm-cache; `BruteForce` contact graph is omitted on `1AON`/`4V5D`, and in full MD engines rebuild cell lists instead of using tombstones.
 :::
 
 ::: {.notes}
-Pause here before opening the live GUI. Static bounded proteins favor UniformGrid CSR, update-heavy dynamic workloads favor HashGrid, elongated clouds and exact k-NN favor KdTree with LongestSpread, and BruteForce stays our exact oracle. Be upfront about limits too: benchmarks are single-threaded and warm-cache, and dynamic indices target local pocket edits, not full-system MD where every atom moves on every frame.
+Pause here before opening the live GUI. Static bounded proteins favor UniformGrid CSR, local edits in a mostly fixed pocket favor DynamicKdTree, elongated clouds and exact k-NN favor KdTree with LongestSpread, and BruteForce stays our exact oracle. Be upfront about limits too: benchmarks are single-threaded and warm-cache, and dynamic indices target local pocket edits, not full-system MD where every atom moves on every frame.
 :::
 
-## Live demo: five indices, exact parity, and pruning traces
+## Live demo: four indices, exact parity, and pruning traces
 
 ::: {.eyebrow-row}
 [1. Context · 2. Grids · 3. Trees · 4. Results · [5. Demo]{.crumb-active}]{}
@@ -481,13 +452,12 @@ Complexity matrix, leaf ablation, dynamic workloads, jargon decoder, and reprodu
 | Structure | Build | Radius query | Update (ins / del) | Space |
 | :--- | :--- | :--- | :--- | :--- |
 | `BruteForce` | O(N) | O(N) | — (static) | O(N) copy |
-| `UniformGrid` (CSR) | O(N + C) | O(1 + K log K) bounded | Rebuild O(N + C) | O(N + C) |
-| `HashGrid` | O(N) | O(1 + K log K) bounded | O(1) / O(cell pop) | O(N) |
+| `UniformGrid` (CSR) | O(N + C) | O(1 + K) expected | Rebuild O(N + C) | O(N + C) |
 | `KdTree` (flat arena) | O(N log N) | O(N^(2/3) + K) typ. | Rebuild O(N log N) | O(N) |
 | `DynamicKdTree` | O(N log N) | O(N^(2/3) + K + P) typ. | O(√N log N) / O(log N) amort. | O(N) |
 
 ::: {.slide-note}
-`memory_bytes()` excludes the shared `points: Vec<Point3>` copy for static indices (`BruteForce` reports 0 extra bytes); `HashGrid` and `DynamicKdTree` hold no outside copy and count their own `points` slots. `P = |pending|`. Contact graph runs N radius queries plus Union-Find at O(α(N)) amortized per edge. `DynamicKdTree` uncompacted inserts and deletes are O(1), rebuilding when `pending ≥ max(√live, 64)` or `tombstones ≥ max(25%·tree_len, 64)`.
+`memory_bytes()` excludes the shared `points: Vec<Point3>` copy for static indices (`BruteForce` reports 0 extra bytes); `DynamicKdTree` holds no outside copy and counts its own `points` slots. `P = |pending|`. Contact graph runs N radius queries plus Union-Find at O(α(N)) amortized per edge. `DynamicKdTree` uncompacted inserts and deletes are O(1), rebuilding when `pending ≥ max(√live, 64)` or `tombstones ≥ max(25%·tree_len, 64)`.
 :::
 
 ## Leaf bucket B = 16 balances work and memory on 1AON {.backup-slide visibility="uncounted"}
@@ -502,17 +472,15 @@ Complexity matrix, leaf ablation, dynamic workloads, jargon decoder, and reprodu
 Source: `results/kdtree_sweep.csv` (`--release`, 200 queries). Moving from `B = 4` to `B = 16` cuts tree memory by **2.4×** and node visits by **1.8×** on `1AON`.
 :::
 
-## Dynamic workload comparison at n₀ = 100,000 (10,000 ops) {.backup-slide visibility="uncounted"}
+## Dynamic workload at n₀ = 100,000 (10,000 ops) {.backup-slide visibility="uncounted"}
 
 | Distribution | Mix (ins/del/q) | Index | Total ms | Rebuilds | `dist²` / query |
 | :--- | :---: | :--- | :---: | :---: | :---: |
-| `uniform` | `50/25/25` | `HashGrid` | 16.96 | 0 | 905.9 |
 | `uniform` | `50/25/25` | `DynamicKdTree` | 211.05 | 15 | 964.7 |
-| `uniform` | `10/10/80` | `HashGrid` | 52.99 | 0 | 895.6 |
 | `uniform` | `10/10/80` | `DynamicKdTree` | 113.14 | 3 | 947.5 |
 
 ::: {.slide-note}
-Source: `results/dynamic.csv` (`--release`, `r = 8 Å`, 5-run median). `HashGrid` handles update-heavy streams without rebuilding (0 rebuilds), while `DynamicKdTree` amortizes compaction across 3 rebuilds under query-heavy traffic.
+Source: `results/dynamic.csv` (`--release`, `r = 8 Å`, 5-run median). `DynamicKdTree` amortizes compaction across 15 rebuilds under update-heavy traffic and 3 under query-heavy traffic.
 :::
 
 ## Jargon decoder for mixed CS and biology audiences {.backup-slide visibility="uncounted"}

@@ -5,9 +5,8 @@
 //! - the distance tests per scanned region add up to `dist_sq_calls`.
 
 use protein_pocket_analyzer::datagen::{Rng, clustered_points, uniform_points};
-use protein_pocket_analyzer::hashgrid::DynamicIndex;
 use protein_pocket_analyzer::{
-    BruteForce, DynamicKdTree, HashGrid, KdTree, KdTreeConfig, Point3, QueryStats, SearchTrace,
+    BruteForce, DynamicIndex, DynamicKdTree, KdTree, KdTreeConfig, Point3, QueryStats, SearchTrace,
     SpatialIndex, SplitPolicy, TracedQuery, UniformGrid,
 };
 
@@ -130,25 +129,6 @@ fn uniform_grid_trace() {
             for q in queries(&pts, &mut rng) {
                 for r in RADII {
                     let c = check(&idx, q, r, |i| pts[i as usize], name);
-                    assert_eq!(c.trace.num_scanned() as u64, c.stats.nodes_or_cells_visited);
-                    assert_eq!(hits_sum(&c), c.hits as u64);
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn hash_grid_trace_both_strategies() {
-    // Small r probes the cell range; r = 200 exceeds the occupied-cell count
-    // and switches to iterating the occupied cells.
-    let mut rng = Rng::new(3);
-    for (name, pts) in clouds() {
-        for cs in [1.0, 4.0] {
-            let idx = HashGrid::from_points(&pts, cs);
-            for q in queries(&pts, &mut rng) {
-                for r in RADII {
-                    let c = check(&idx, q, r, |i| idx.point(i).unwrap(), name);
                     assert_eq!(c.trace.num_scanned() as u64, c.stats.nodes_or_cells_visited);
                     assert_eq!(hits_sum(&c), c.hits as u64);
                 }

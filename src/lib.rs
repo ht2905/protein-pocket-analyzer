@@ -5,7 +5,6 @@ pub mod contact_graph;
 pub mod datagen;
 pub mod dynamic_kdtree;
 pub mod grid;
-pub mod hashgrid;
 pub mod index;
 pub mod kdtree;
 pub mod pdb;
@@ -17,8 +16,7 @@ pub use brute::BruteForce;
 pub use contact_graph::{ContactGraphSummary, Dsu, build_contact_graph};
 pub use dynamic_kdtree::{DEFAULT_REBUILD_RATIO, DynamicKdTree};
 pub use grid::UniformGrid;
-pub use hashgrid::{DynamicIndex, HashGrid};
-pub use index::{QueryStats, SpatialIndex};
+pub use index::{DynamicIndex, QueryStats, SpatialIndex};
 pub use kdtree::{KdTree, KdTreeConfig, SplitPolicy};
 pub use pdb::{
     Atom, PdbError, PdbOptions, load_pdb, load_structure, load_structure_with, parse_mmcif,

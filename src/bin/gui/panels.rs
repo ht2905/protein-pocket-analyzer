@@ -381,8 +381,8 @@ impl App {
                         ("visited", "Tree nodes or grid cells visited."),
                         (
                             "build",
-                            "HashGrid / DynamicKdTree: last full rebuild \
-                             (they are updated in place).",
+                            "DynamicKdTree: last full rebuild \
+                             (it is updated in place).",
                         ),
                         (
                             "query",
@@ -483,10 +483,10 @@ impl App {
     fn dynamic_section(&mut self, ui: &mut egui::Ui) {
         ui.strong("4. Dynamic demo");
         let dynamic = self.kind.is_dynamic() && self.query_mode == QueryMode::Radius;
-        let (live, pending, tombstones, rebuilds, cells) =
-            self.engine.as_ref().map_or((0, 0, 0, 0, 0), |e| {
+        let (live, pending, tombstones, rebuilds) =
+            self.engine.as_ref().map_or((0, 0, 0, 0), |e| {
                 let (p, t) = e.dkd_state();
-                (e.live_count(), p, t, e.dkd_rebuild_count(), e.hash_cells())
+                (e.live_count(), p, t, e.dkd_rebuild_count())
             });
         let inserted = self.inserted.len();
         let dirty = !self.inserted.is_empty()
@@ -495,7 +495,7 @@ impl App {
             || tombstones > 0
             || rebuilds > 0;
         ui.horizontal_wrapped(|ui| {
-            let tip = "Select HashGrid or DynamicKdTree (in Radius mode) to enable. \
+            let tip = "Select DynamicKdTree (in Radius mode) to enable. \
                        Edits re-run the query and Compare all.";
             if ui
                 .add_enabled(dynamic, egui::Button::new("Insert 1"))
@@ -546,7 +546,7 @@ impl App {
             }
         });
         ui.small(format!(
-            "live {live}, inserted {inserted} | HashGrid: {cells} cells | \
+            "live {live}, inserted {inserted} | \
              DynamicKdTree: {pending} pending, {tombstones} tombstones, {rebuilds} rebuilds."
         ));
     }

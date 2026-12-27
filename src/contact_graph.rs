@@ -83,7 +83,8 @@ pub struct ContactGraphSummary {
 
 /// Builds an undirected contact graph over `points` with cutoff `contact_radius`
 /// using any `SpatialIndex`, returning edge list `(u, v)` with `u < v` and
-/// connected-component summary statistics.
+/// connected-component summary statistics. Edges are grouped by ascending `u`;
+/// the order of `v` within a group is the index's hit order.
 pub fn build_contact_graph(
     points: &[Point3],
     index: &dyn SpatialIndex,

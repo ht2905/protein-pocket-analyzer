@@ -1,6 +1,6 @@
 //! Interactive demo: load a structure, run radius/k-NN queries on any index,
 //! view hits in a rotatable orthographic projection, compare all indexes, and
-//! insert/delete atoms in the dynamic indexes.
+//! insert/delete atoms in the dynamic index.
 //!
 //! cargo run --release --bin gui
 //!

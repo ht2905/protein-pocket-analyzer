@@ -2,16 +2,18 @@
 //!
 //! Atom ids are slots of `slots`. Deleting an atom frees its slot and a later
 //! insert reuses the most recently freed slot (LIFO), exactly the rule that
-//! `HashGrid` and `DynamicKdTree` follow, so all three agree on every id.
+//! `DynamicKdTree` follows, so both agree on every id.
 //!
-//! - Dynamic indexes (HashGrid, DynamicKdTree) are kept alive and updated in
-//!   place by `insert`/`remove`, so their incremental state (tombstones,
-//!   pending buffer) is what the queries measure.
+//! - The dynamic index (DynamicKdTree) is kept alive and updated in place by
+//!   `insert`/`remove`, so its incremental state (tombstones, pending buffer)
+//!   is what the queries measure.
 //! - Static indexes (BruteForce, UniformGrid, KdTree) are built lazily from
 //!   the live atoms in slot order and cached until the model or build params
 //!   change. Their local result index `i` maps back to slot id `live_ids[i]`.
-//!   `live_ids` is ascending, so the mapped result stays sorted. Every index
-//!   therefore answers over the same atom set and ids.
+//!   Every index therefore answers over the same atom set and ids.
+//!
+//! Indexes return hits in any order; the engine sorts them by slot id after the
+//! timed queries, because comparing and diffing need ascending lists.
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -20,8 +22,8 @@ use protein_pocket_analyzer::datagen::{Rng, clustered_points, needle_points, uni
 use protein_pocket_analyzer::pdb::Atom;
 use protein_pocket_analyzer::point::dist_sq;
 use protein_pocket_analyzer::{
-    BruteForce, DEFAULT_REBUILD_RATIO, DynamicIndex, DynamicKdTree, HashGrid, KdTree, KdTreeConfig,
-    Point3, QueryStats, SearchTrace, SpatialIndex, TracedQuery, UniformGrid,
+    BruteForce, DEFAULT_REBUILD_RATIO, DynamicIndex, DynamicKdTree, KdTree, KdTreeConfig, Point3,
+    QueryStats, SearchTrace, SpatialIndex, TracedQuery, UniformGrid,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,16 +129,14 @@ pub fn ligand_pockets(atoms: &[Atom]) -> Vec<LigandPocket> {
 pub enum IndexKind {
     BruteForce,
     UniformGrid,
-    HashGrid,
     KdTree,
     DynamicKdTree,
 }
 
 impl IndexKind {
-    pub const ALL: [IndexKind; 5] = [
+    pub const ALL: [IndexKind; 4] = [
         IndexKind::BruteForce,
         IndexKind::UniformGrid,
-        IndexKind::HashGrid,
         IndexKind::KdTree,
         IndexKind::DynamicKdTree,
     ];
@@ -150,18 +150,17 @@ impl IndexKind {
         match self {
             IndexKind::BruteForce => "BruteForce",
             IndexKind::UniformGrid => "UniformGrid",
-            IndexKind::HashGrid => "HashGrid",
             IndexKind::KdTree => "KdTree",
             IndexKind::DynamicKdTree => "DynamicKdTree",
         }
     }
 
     pub fn is_dynamic(self) -> bool {
-        matches!(self, IndexKind::HashGrid | IndexKind::DynamicKdTree)
+        matches!(self, IndexKind::DynamicKdTree)
     }
 
     pub fn uses_cell_size(self) -> bool {
-        matches!(self, IndexKind::UniformGrid | IndexKind::HashGrid)
+        matches!(self, IndexKind::UniformGrid)
     }
 
     pub fn uses_kd_config(self) -> bool {
@@ -284,8 +283,6 @@ pub struct Engine {
     slots: Vec<Option<Point3>>,
     free: Vec<u32>,
     params: Params,
-    hash: HashGrid,
-    hash_build: Duration,
     dkd: DynamicKdTree,
     dkd_build: Duration,
     static_cache: RefCell<StaticCache>,
@@ -299,8 +296,6 @@ impl Engine {
             slots: points.iter().copied().map(Some).collect(),
             free: Vec::new(),
             params,
-            hash: HashGrid::new(params.cell_size),
-            hash_build: Duration::ZERO,
             dkd: DynamicKdTree::new(),
             dkd_build: Duration::ZERO,
             static_cache: RefCell::new(StaticCache::default()),
@@ -309,7 +304,7 @@ impl Engine {
         e
     }
 
-    /// Changes build parameters; rebuilds the dynamic indexes and invalidates
+    /// Changes build parameters; rebuilds the dynamic index and invalidates
     /// cached static indexes if parameters changed.
     pub fn set_params(&mut self, params: Params) {
         if params != self.params {
@@ -319,19 +314,11 @@ impl Engine {
         }
     }
 
-    /// Fresh dynamic indexes that keep every current id. Free slots are built
+    /// Fresh dynamic index that keeps every current id. Free slots are built
     /// with a placeholder point and then removed in the order of `free`, which
-    /// recreates the same LIFO free stack inside each index.
+    /// recreates the same LIFO free stack inside the index.
     fn rebuild_dynamic(&mut self) {
         let all: Vec<Point3> = self.slots.iter().map(|s| s.unwrap_or_default()).collect();
-
-        let t = Instant::now();
-        let mut hash = HashGrid::from_points(&all, self.params.cell_size);
-        for &id in &self.free {
-            hash.remove(id);
-        }
-        self.hash_build = t.elapsed();
-        self.hash = hash;
 
         let t = Instant::now();
         let mut dkd =
@@ -372,11 +359,7 @@ impl Engine {
         self.dkd.rebuild_count()
     }
 
-    pub fn hash_cells(&self) -> usize {
-        self.hash.num_cells()
-    }
-
-    /// Inserts into the model and both dynamic indexes; returns the shared id.
+    /// Inserts into the model and the dynamic index; returns the shared id.
     /// Panics if `p` is not finite.
     pub fn insert(&mut self, p: Point3) -> u32 {
         p.assert_finite();
@@ -390,9 +373,8 @@ impl Engine {
                 (self.slots.len() - 1) as u32
             }
         };
-        let h = self.hash.insert(p);
         let d = self.dkd.insert(p);
-        assert_eq!((h, d), (id, id), "dynamic index ids out of sync");
+        assert_eq!(d, id, "dynamic index ids out of sync");
         self.static_cache.borrow_mut().clear();
         id
     }
@@ -404,9 +386,8 @@ impl Engine {
         }
         self.slots[id as usize] = None;
         self.free.push(id);
-        let h = self.hash.remove(id);
         let d = self.dkd.remove(id);
-        assert!(h && d, "dynamic index ids out of sync");
+        assert!(d, "dynamic index ids out of sync");
         self.static_cache.borrow_mut().clear();
         true
     }
@@ -419,14 +400,6 @@ impl Engine {
         let mut stats = QueryStats::default();
         let mut hits = Vec::new();
         let (build_time, query_time, memory_bytes) = match kind {
-            IndexKind::HashGrid => {
-                let qt = timed_median(
-                    |out, st| self.hash.radius_query(q, r, out, st),
-                    &mut hits,
-                    &mut stats,
-                );
-                (self.hash_build, qt, self.hash.memory_bytes())
-            }
             IndexKind::DynamicKdTree => {
                 let qt = timed_median(
                     |out, st| self.dkd.radius_query(q, r, out, st),
@@ -474,6 +447,7 @@ impl Engine {
                 (bt, qt, mem)
             }
         };
+        hits.sort_unstable();
         RunResult {
             kind,
             hits,
@@ -492,10 +466,6 @@ impl Engine {
         let mut stats = QueryStats::default();
         let mut hits = Vec::new();
         match kind {
-            IndexKind::HashGrid => {
-                self.hash
-                    .radius_query_traced(q, r, &mut hits, &mut stats, &mut trace);
-            }
             IndexKind::DynamicKdTree => {
                 self.dkd
                     .radius_query_traced(q, r, &mut hits, &mut stats, &mut trace);
@@ -523,6 +493,7 @@ impl Engine {
                 }
             }
         }
+        hits.sort_unstable();
         TraceRun {
             kind,
             trace,
@@ -853,7 +824,7 @@ mod tests {
         });
         let q = e.point(0).unwrap();
         assert_all_match(&e, q, 10.0);
-        // Free stack is preserved inside the rebuilt dynamic indexes.
+        // Free stack is preserved inside the rebuilt dynamic index.
         assert_eq!(e.insert(q), 20);
         assert_eq!(e.insert(q), 10);
     }
@@ -862,7 +833,7 @@ mod tests {
     fn deleted_atom_is_never_a_hit() {
         let (mut e, _) = engine(300, 9);
         let q = e.point(17).unwrap();
-        assert!(e.run(IndexKind::HashGrid, q, 0.0).hits.contains(&17));
+        assert!(e.run(IndexKind::DynamicKdTree, q, 0.0).hits.contains(&17));
         e.remove(17);
         for k in IndexKind::ALL {
             assert!(!e.run(k, q, 5.0).hits.contains(&17), "{}", k.name());
@@ -921,12 +892,12 @@ mod tests {
         assert_eq!(
             verdict(&rows),
             Verdict::AllAgree {
-                indexes: 5,
+                indexes: 4,
                 hits: n
             }
         );
         rows[1].matches_brute = false;
-        rows[3].matches_brute = false;
+        rows[2].matches_brute = false;
         assert_eq!(
             verdict(&rows),
             Verdict::Mismatch(vec!["UniformGrid", "KdTree"])
