@@ -1,0 +1,14 @@
+dataset,n,contact_radius,index,params,build_ms,query_ms,num_edges,avg_degree,max_degree,num_components,largest_component,dist_sq_calls,nodes_visited,matches_brute
+1HSG,1559,4,BruteForce,-,0.0020,1.4821,8812,11.305,21,1,1559,2430481,0,true
+1HSG,1559,4,UniformGrid,cell=4.000;ratio=1.00,0.0243,0.7279,8812,11.305,21,1,1559,80157,31364,true
+1HSG,1559,4,KdTree,split=LongestSpread;leaf=16,0.0629,0.7653,8812,11.305,21,1,1559,164916,42954,true
+4HHB,4558,4,BruteForce,-,0.0050,11.2336,27664,12.139,24,1,4558,20775364,0,true
+4HHB,4558,4,UniformGrid,cell=4.000;ratio=1.00,0.0561,2.0821,27664,12.139,24,1,4558,250680,93372,true
+4HHB,4558,4,KdTree,split=LongestSpread;leaf=16,0.2107,2.4918,27664,12.139,24,1,4558,474792,175568,true
+1C1G,9160,4,BruteForce,-,0.0101,44.2001,53861,11.760,25,1,9160,83905600,0,true
+1C1G,9160,4,UniformGrid,cell=4.000;ratio=1.00,0.2678,4.0464,53861,11.760,25,1,9160,433889,188827,true
+1C1G,9160,4,KdTree,split=LongestSpread;leaf=16,0.4197,4.3051,53861,11.760,25,1,9160,765130,285205,true
+1AON,58870,4,UniformGrid,cell=4.000;ratio=1.00,0.7228,27.2938,368390,12.515,26,1,58870,3197844,1210245,true
+1AON,58870,4,KdTree,split=LongestSpread;leaf=16,2.8050,32.0346,368390,12.515,26,1,58870,7600736,2167029,true
+4V5D,296042,4,UniformGrid,cell=4.000;ratio=1.00,4.5397,148.0871,2027013,13.694,31,50,295993,17374143,6110178,true
+4V5D,296042,4,KdTree,split=LongestSpread;leaf=16,17.6625,190.3987,2027013,13.694,31,50,295993,33368059,15125987,true

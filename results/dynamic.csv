@@ -1,0 +1,9 @@
+dataset,distribution,n0,ops,mix,radius,index,params,total_ms,amortized_us_per_op,insert_us,delete_us,query_us,rebuilds,dist_sq_calls,final_n,memory_bytes,matches_brute
+synthetic,uniform,10000,10000,50/25/25,8,DynamicKdTree,split=LongestSpread;leaf=16;rebuild_ratio=0.25,38.1480,3.8148,5.9633,0.0336,3.6393,46,760.94,12561,539602,true
+synthetic,uniform,10000,10000,10/10/80,8,DynamicKdTree,split=LongestSpread;leaf=16;rebuild_ratio=0.25,31.0337,3.1034,5.1786,0.0334,3.3190,10,670.33,9966,434763,true
+synthetic,uniform,100000,10000,50/25/25,8,DynamicKdTree,split=LongestSpread;leaf=16;rebuild_ratio=0.25,96.6371,9.6637,17.1734,0.1249,5.8926,15,964.71,102435,4396363,true
+synthetic,uniform,100000,10000,10/10/80,8,DynamicKdTree,split=LongestSpread;leaf=16;rebuild_ratio=0.25,50.6509,5.0651,17.2346,0.2061,5.0512,3,947.53,100025,4300363,true
+synthetic,clustered,10000,10000,50/25/25,8,DynamicKdTree,split=LongestSpread;leaf=16;rebuild_ratio=0.25,38.4721,3.8472,5.0497,0.0302,4.7383,47,1081.45,12546,538971,true
+synthetic,clustered,10000,10000,10/10/80,8,DynamicKdTree,split=LongestSpread;leaf=16;rebuild_ratio=0.25,38.1942,3.8194,5.6347,0.0366,4.4803,10,985.04,10029,436300,true
+synthetic,clustered,100000,10000,50/25/25,8,DynamicKdTree,split=LongestSpread;leaf=16;rebuild_ratio=0.25,98.1434,9.8143,17.4479,0.0958,6.1054,15,1184.24,102436,4396212,true
+synthetic,clustered,100000,10000,10/10/80,8,DynamicKdTree,split=LongestSpread;leaf=16;rebuild_ratio=0.25,56.4571,5.6457,18.0290,0.2083,6.1527,3,1175.55,100026,4297803,true
