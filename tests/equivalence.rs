@@ -2,7 +2,9 @@
 //! oracle. The oracle is written here with its own arithmetic, so BruteForce
 //! is checked too and not compared with itself.
 
-use protein_pocket_analyzer::datagen::{Rng, needle_points};
+use protein_pocket_analyzer::datagen::{
+    Rng, extreme_cluster_points, multi_density_points, needle_points,
+};
 use protein_pocket_analyzer::{
     BruteForce, DynamicKdTree, KdTree, KdTreeConfig, Point3, QueryStats, SpatialIndex, SplitPolicy,
     UniformGrid,
@@ -376,6 +378,184 @@ fn kdtree_knn_matches_brute_force_oracle() {
     }
 }
 
+/// Independent k-NN oracle: full sort of all atoms by `(dist_sq, id)`.
+fn knn_oracle(points: &[Point3], q: Point3, k: usize) -> Vec<(f32, u32)> {
+    let mut v: Vec<(f32, u32)> = points
+        .iter()
+        .zip(0..)
+        .map(|(p, i)| (d2(*p, q), i))
+        .collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    v.truncate(k);
+    v
+}
+
+fn d2(p: Point3, q: Point3) -> f32 {
+    let (dx, dy, dz) = (p.x - q.x, p.y - q.y, p.z - q.z);
+    dx * dx + dy * dy + dz * dz
+}
+
+/// Checks grids of several cell sizes, KdTree and BruteForce against the oracle,
+/// comparing `(dist_sq, id)` in output order.
+fn check_knn(points: &[Point3], queries: &[Point3], cells: &[f32], ks: &[usize]) {
+    let brute = BruteForce::build(points);
+    let tree = KdTree::build(points);
+    let grids: Vec<UniformGrid> = cells
+        .iter()
+        .map(|&cs| UniformGrid::with_cell_size(points, cs))
+        .collect();
+    let mut out = Vec::new();
+    for &q in queries {
+        for &k in ks {
+            let want = knn_oracle(points, q, k);
+            let check = |out: &[u32], who: &str| {
+                let got: Vec<(f32, u32)> = out
+                    .iter()
+                    .map(|&i| (d2(points[i as usize], q), i))
+                    .collect();
+                assert_eq!(got, want, "{who} k={k} q={q:?}");
+            };
+            let mut stats = QueryStats::default();
+            brute.knn_query(q, k, &mut out, &mut stats);
+            check(&out, "brute");
+            tree.knn_query(q, k, &mut out, &mut stats);
+            check(&out, "kdtree");
+            for g in &grids {
+                let mut stats = QueryStats::default();
+                g.knn_query(q, k, &mut out, &mut stats);
+                check(&out, &format!("grid cell={}", g.cell_size()));
+                // Each cell is scanned at most once, so each atom is tested once.
+                assert!(stats.nodes_or_cells_visited <= g.num_cells() as u64);
+                assert!(stats.dist_sq_calls <= points.len() as u64);
+            }
+        }
+    }
+}
+
+const KS: [usize; 6] = [0, 1, 5, 16, 130, 5_000];
+
+#[test]
+fn grid_knn_matches_oracle_on_random_clouds() {
+    let mut rng = Rng::new(0x6B4E_4E01);
+    let sets = [
+        uniform(600, &mut rng),
+        clustered(600, &mut rng),
+        needle_points(600, &mut rng),
+        duplicate_heavy(200, &mut rng),
+        extreme_cluster_points(600, &mut rng),
+    ];
+    let mut check = |points: &[Point3], cells: &[f32]| {
+        let mut queries: Vec<Point3> = points.iter().step_by(37).copied().collect();
+        queries.extend((0..10).map(|_| rng.point(0.0, 60.0)));
+        queries.extend((0..10).map(|_| rng.point(-150.0, 250.0)));
+        check_knn(points, &queries, cells, &KS);
+    };
+    for points in &sets {
+        check(points, &[1.5, 4.0, 11.0, 1e3]);
+    }
+    // Spans about 300 A, so small cells would mean millions of empty ones.
+    let wide = multi_density_points(600, &mut Rng::new(0x6B4E_4E03));
+    check(&wide, &[8.0, 30.0]);
+}
+
+#[test]
+fn grid_knn_breaks_ties_on_a_lattice() {
+    // Shuffled ids: with ids in lattice order, scan order could hide a tie bug.
+    let mut points: Vec<Point3> = (0..343)
+        .map(|i| Point3::new((i % 7) as f32, (i / 7 % 7) as f32, (i / 49) as f32))
+        .collect();
+    let mut rng = Rng::new(77);
+    for i in (1..points.len()).rev() {
+        points.swap(i, rng.next_u64() as usize % (i + 1));
+    }
+    let mut queries: Vec<Point3> = points.iter().step_by(5).copied().collect();
+    queries.extend([
+        Point3::new(2.5, 2.5, 2.5), // cell centers and faces: 8-, 4-fold ties
+        Point3::new(3.0, 2.5, 2.5),
+        Point3::new(-2.0, 3.0, 3.0), // outside, on lattice planes
+        Point3::new(9.0, 9.0, 9.0),
+        Point3::new(3.0, 3.0, -1.0),
+    ]);
+    check_knn(
+        &points,
+        &queries,
+        &[0.5, 1.0, 2.0, 3.0],
+        &[1, 2, 4, 6, 7, 8, 27, 100, 343],
+    );
+}
+
+#[test]
+fn grid_knn_outside_the_bounding_box() {
+    let mut rng = Rng::new(0x6B4E_4E02);
+    let points = uniform(500, &mut rng);
+    let mut queries = Vec::new();
+    for far in [61.0f32, 100.0, 1e4, 1e7] {
+        for s in [
+            [1.0, 0.5, 0.5],
+            [0.5, -1.0, 0.5],
+            [-1.0, 1.0, 0.1],
+            [1.0; 3],
+        ] {
+            queries.push(Point3::new(s[0] * far, s[1] * far, s[2] * far));
+        }
+    }
+    check_knn(&points, &queries, &[2.0, 6.0], &[1, 7, 40, 501]);
+    // A far query must not degrade to a full scan: bounds use the real q.
+    let grid = UniformGrid::with_cell_size(&points, 6.0);
+    let (mut out, mut stats) = (Vec::new(), QueryStats::default());
+    grid.knn_query(Point3::new(100.0, 30.0, 30.0), 1, &mut out, &mut stats);
+    assert!(stats.dist_sq_calls < 100, "{stats:?}");
+}
+
+#[test]
+fn grid_knn_degenerate_inputs() {
+    let (mut out, mut stats) = (vec![7], QueryStats::default());
+    UniformGrid::build(&[]).knn_query(Point3::default(), 3, &mut out, &mut stats);
+    assert!(out.is_empty());
+    out.push(7);
+    let one = UniformGrid::build(&[Point3::new(1.0, 2.0, 3.0)]);
+    one.knn_query(Point3::default(), 0, &mut out, &mut stats);
+    assert!(out.is_empty());
+    assert_eq!(stats, QueryStats::default());
+
+    let mut rng = Rng::new(31);
+    let queries = [
+        Point3::default(),
+        Point3::new(0.5, 0.5, 0.5),
+        Point3::new(1e3, 0.0, 0.0),
+    ];
+    // All atoms in one cell, all atoms identical, and k = usize::MAX.
+    let one_cell: Vec<Point3> = (0..80).map(|_| rng.point(0.0, 1.0)).collect();
+    assert_eq!(UniformGrid::with_cell_size(&one_cell, 5.0).num_cells(), 1);
+    check_knn(&one_cell, &queries, &[5.0], &[0, 1, 10, 80, usize::MAX]);
+    check_knn(&[Point3::default(); 30], &queries, &[1.0], &[1, 10, 31]);
+    // Two atoms with thousands of empty cells in between.
+    let two = [Point3::default(), Point3::new(100.0, 100.0, 100.0)];
+    check_knn(
+        &two,
+        &[two[0], Point3::new(50.0, 50.0, 50.0)],
+        &[2.0],
+        &[1, 2, 3],
+    );
+}
+
+#[test]
+fn grid_cell_size_for_occupancy_hits_the_mean() {
+    let points = uniform(20_000, &mut Rng::new(12));
+    let cell = UniformGrid::cell_size_for_occupancy(&points, 8.0);
+    let expected = (8.0f32 * 60.0 * 60.0 * 60.0 / 20_000.0).cbrt();
+    assert!((cell / expected - 1.0).abs() < 0.01, "{cell} vs {expected}");
+    // Flat data: the edge comes from the area.
+    let flat: Vec<Point3> = points.iter().map(|p| Point3::new(p.x, p.y, 1.0)).collect();
+    let cell = UniformGrid::cell_size_for_occupancy(&flat, 8.0);
+    let expected = (8.0f32 * 60.0 * 60.0 / 20_000.0).sqrt();
+    assert!((cell / expected - 1.0).abs() < 0.01, "{cell} vs {expected}");
+    // No extent at all: the default edge.
+    for pts in [&[][..], &[Point3::default(); 3]] {
+        assert_eq!(UniformGrid::cell_size_for_occupancy(pts, 8.0), 4.0);
+    }
+}
+
 #[test]
 fn all_indices_reject_non_finite_points_on_build() {
     let bad_points = [
@@ -432,6 +612,9 @@ fn all_indices_handle_invalid_queries_with_zero_work() {
         assert!(out.is_empty());
         assert_eq!(stats, QueryStats::default());
         kd.knn_query(q, 2, &mut out, &mut stats);
+        assert!(out.is_empty());
+        assert_eq!(stats, QueryStats::default());
+        ug.knn_query(q, 2, &mut out, &mut stats);
         assert!(out.is_empty());
         assert_eq!(stats, QueryStats::default());
     }

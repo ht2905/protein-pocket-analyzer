@@ -144,6 +144,39 @@ pub fn extreme_cluster_points(n: usize, rng: &mut Rng) -> Vec<Point3> {
         .collect()
 }
 
+/// Blobs of `multi_density_points`: (sigma in Angstrom, percent of the points).
+pub const MULTI_DENSITY_BLOBS: [(f32, usize); 5] =
+    [(1.0, 5), (3.0, 10), (8.0, 20), (20.0, 25), (40.0, 35)];
+
+/// `n` points whose local density varies over orders of magnitude: five
+/// Gaussian blobs (`MULTI_DENSITY_BLOBS`) around random centers in the cube
+/// `[0, box_side(n))^3`, and the remaining 5% uniform in the bounding box of the
+/// blobs. Blobs may overlap and reach beyond the cube.
+///
+/// Peak blob density is `count / (sigma sqrt(2 pi))^3`: at n = 1e5 about 320
+/// atoms/A^3 for sigma 1 and 0.035 for sigma 40.
+pub fn multi_density_points(n: usize, rng: &mut Rng) -> Vec<Point3> {
+    let side = box_side(n);
+    let mut pts = Vec::with_capacity(n);
+    for (sigma, percent) in MULTI_DENSITY_BLOBS {
+        let c = rng.point(0.0, side);
+        for _ in 0..n * percent / 100 {
+            pts.push(Point3::new(
+                c.x + sigma * rng.normal(),
+                c.y + sigma * rng.normal(),
+                c.z + sigma * rng.normal(),
+            ));
+        }
+    }
+    // A handful of points may leave every blob empty; then fall back to the cube.
+    let bounds = Aabb::try_of_points(pts.iter().copied())
+        .unwrap_or_else(|| Aabb::new(Point3::default(), Point3::new(side, side, side)));
+    while pts.len() < n {
+        pts.push(uniform_in(&bounds, rng));
+    }
+    pts
+}
+
 /// Uniform random point in the ball of radius `r` around `q` (rejection
 /// sampling from the cube; expected 6/pi ~ 1.9 tries).
 pub fn random_in_ball(rng: &mut Rng, q: Point3, r: f32) -> Point3 {
@@ -202,6 +235,12 @@ pub fn cluster_queries(
     (0..count).map(|_| jittered_pick(&inside, rng)).collect()
 }
 
+/// `count` jittered copies of random members of the non-empty `points`. Atoms
+/// are drawn uniformly, so a region is queried in proportion to its population.
+pub fn atom_queries(points: &[Point3], count: usize, rng: &mut Rng) -> Vec<Point3> {
+    (0..count).map(|_| jittered_pick(points, rng)).collect()
+}
+
 /// `count` query points: alternately uniform in the bounding box of `points`
 /// and a dataset point with small jitter. The second kind keeps queries inside
 /// dense regions of clustered data, where empty-space queries would understate
@@ -247,6 +286,32 @@ mod tests {
             assert!(lo >= 0.0 && lo < 0.02 * side, "{lo}");
             assert!(hi <= side && hi > 0.98 * side, "{hi}");
         }
+    }
+
+    #[test]
+    fn multi_density_is_deterministic_with_the_intended_blobs() {
+        let n = 20_000;
+        let pts = multi_density_points(n, &mut Rng::new(5));
+        assert_eq!(pts, multi_density_points(n, &mut Rng::new(5)));
+        assert_ne!(pts, multi_density_points(n, &mut Rng::new(6)));
+        for n in [0, 1, 19, 137] {
+            assert_eq!(multi_density_points(n, &mut Rng::new(5)).len(), n);
+        }
+        assert_eq!(pts.len(), n);
+
+        // Blobs are stored one after the other; check each one's spread.
+        let mut start = 0;
+        for (sigma, percent) in MULTI_DENSITY_BLOBS {
+            let blob = &pts[start..start + n * percent / 100];
+            let m = blob.len() as f32;
+            let mean = blob.iter().map(|p| p.x).sum::<f32>() / m;
+            let var = blob.iter().map(|p| (p.x - mean).powi(2)).sum::<f32>() / m;
+            assert!((var.sqrt() / sigma - 1.0).abs() < 0.1, "sigma {sigma}");
+            start += blob.len();
+        }
+        assert_eq!(n - start, n / 20, "background share");
+        let b = Aabb::of_points(pts[..start].iter().copied());
+        assert!(pts[start..].iter().all(|&p| b.contains(p, 0.0)));
     }
 
     #[test]

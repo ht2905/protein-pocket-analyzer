@@ -633,7 +633,7 @@ mod tests {
 
         app.query_mode = QueryMode::Knn;
         settle(&mut app, &ctx);
-        assert_eq!(app.compare.len(), 2);
+        assert_eq!(app.compare.len(), IndexKind::KNN_ALL.len());
         assert_eq!(app.last.as_ref().unwrap().hits.len(), app.knn_k);
 
         // Editing with a free query point: no atom to delete, inserts go near q.

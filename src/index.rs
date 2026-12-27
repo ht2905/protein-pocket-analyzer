@@ -1,5 +1,8 @@
 //! The common interface of all spatial indices, and the shared work counters.
 
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
+
 use crate::point::{Point3, dist_sq};
 
 /// Algorithmic work done by queries. Counters accumulate; they are never reset
@@ -37,6 +40,85 @@ impl QueryStats {
     #[inline]
     pub fn visit(&mut self) {
         self.nodes_or_cells_visited += 1;
+    }
+}
+
+/// A k-NN candidate, ordered by `(dist_sq, idx)`.
+#[derive(Clone, Copy, Debug)]
+struct KnnEntry {
+    dist_sq: f32,
+    idx: u32,
+}
+
+impl PartialEq for KnnEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.dist_sq.total_cmp(&other.dist_sq) == Ordering::Equal && self.idx == other.idx
+    }
+}
+
+impl Eq for KnnEntry {}
+
+impl PartialOrd for KnnEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for KnnEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.dist_sq
+            .total_cmp(&other.dist_sq)
+            .then_with(|| self.idx.cmp(&other.idx))
+    }
+}
+
+/// The k best candidates of a k-NN query: a max-heap bounded to `k` entries.
+///
+/// Shared by all pruning indices, so they break ties identically: the result
+/// is the first `k` atoms in ascending `(dist_sq, idx)` order whatever order
+/// the atoms are offered in. `offer` costs O(log k), or O(1) if rejected.
+pub(crate) struct KBest {
+    k: usize,
+    heap: BinaryHeap<KnnEntry>,
+}
+
+impl KBest {
+    /// `k` must be positive. Allocates `k` slots, so cap it at the atom count.
+    pub(crate) fn new(k: usize) -> Self {
+        debug_assert!(k > 0);
+        Self {
+            k,
+            heap: BinaryHeap::with_capacity(k),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn offer(&mut self, dist_sq: f32, idx: u32) {
+        let entry = KnnEntry { dist_sq, idx };
+        if self.heap.len() < self.k {
+            self.heap.push(entry);
+        } else if let Some(mut worst) = self.heap.peek_mut()
+            && entry < *worst
+        {
+            *worst = entry;
+        }
+    }
+
+    /// Current k-th squared distance, infinite while fewer than `k` atoms are
+    /// known. A region may be skipped only if its lower bound is strictly
+    /// greater: at equality it can still hold a tie with a smaller index.
+    #[inline]
+    pub(crate) fn bound(&self) -> f32 {
+        if self.heap.len() < self.k {
+            f32::INFINITY
+        } else {
+            self.heap.peek().map_or(f32::INFINITY, |e| e.dist_sq)
+        }
+    }
+
+    /// Appends the kept indices to `out`, ascending by `(dist_sq, idx)`.
+    pub(crate) fn write_sorted(self, out: &mut Vec<u32>) {
+        out.extend(self.heap.into_sorted_vec().into_iter().map(|e| e.idx));
     }
 }
 
@@ -117,6 +199,23 @@ mod tests {
         s.visit();
         s.visit();
         assert_eq!((s.dist_sq_calls, s.nodes_or_cells_visited), (0, 2));
+    }
+
+    #[test]
+    fn kbest_result_does_not_depend_on_offer_order() {
+        let offers = [(4.0, 7), (1.0, 3), (4.0, 2), (4.0, 5), (9.0, 0)];
+        for shift in 0..offers.len() {
+            let mut best = KBest::new(3);
+            for i in 0..offers.len() {
+                assert_eq!(best.bound() == f32::INFINITY, i < 3);
+                let (d, id) = offers[(i + shift) % offers.len()];
+                best.offer(d, id);
+            }
+            assert_eq!(best.bound(), 4.0);
+            let mut out = Vec::new();
+            best.write_sorted(&mut out);
+            assert_eq!(out, [3, 2, 5]);
+        }
     }
 
     #[test]
