@@ -4,9 +4,10 @@
 //!
 //! cargo run --release --bin gui
 //!
-//! Index work runs only in action handlers (see `engine`). The paint loop only
-//! projects and draws; projections are cached until the camera, the view rect,
-//! or the atom set changes.
+//! Index work runs in action handlers and in `App::refresh_if_stale`, which
+//! recomputes the results at a limited rate after an input changed. Painting
+//! only projects and draws; projections are cached until the camera, the view
+//! rect, or the atom set changes.
 
 mod canvas;
 mod engine;
@@ -17,22 +18,23 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Pos2, Rect};
-use protein_pocket_analyzer::datagen::Rng;
+use protein_pocket_analyzer::datagen::{Rng, random_in_ball};
 use protein_pocket_analyzer::{KdTreeConfig, Point3, SplitPolicy, load_structure, pdb};
 
 use engine::{
     CompareRow, Engine, HitDiff, IndexKind, LigandPocket, Params, QueryMode, RunResult,
-    SyntheticKind, TraceRun, diff_sorted, ligand_pockets, random_in_ball, synthetic_points,
+    SyntheticKind, TraceRun, diff_sorted, ligand_pockets, synthetic_points,
 };
 use view::{Camera, bounding_box};
 
 pub(crate) const DATA_DIR: &str = "data/raw";
 /// Loaded at startup if present (paths are relative to the repository root).
 const DEFAULT_FILE: &str = "1HSG.pdb";
-/// The query re-runs once the radius slider has been still for this long.
-const RADIUS_DEBOUNCE: Duration = Duration::from_millis(150);
-const RADIUS_DEBOUNCE_LARGE: Duration = Duration::from_millis(400);
-const LARGE_STRUCTURE_ATOMS: usize = 50_000;
+/// Minimum pause between two automatic recomputations (e.g. during a drag).
+const REFRESH_PAUSE: Duration = Duration::from_millis(150);
+/// The pause is also at least this many times the last recomputation, so index
+/// work takes at most ~1/5 of the time however large the structure is.
+const REFRESH_PAUSE_FACTOR: u32 = 4;
 pub(crate) const DIFF_RED: Color32 = Color32::from_rgb(255, 40, 40);
 /// Default tree levels of pruned subtrees drawn from the shallowest prune.
 const PRUNED_LEVELS: u32 = 3;
@@ -66,8 +68,18 @@ pub(crate) struct Loaded {
 pub(crate) struct Projection {
     pub(crate) key: Option<(Camera, Rect, u64)>,
     pub(crate) atoms: Vec<(u32, Pos2, f32)>,
-    /// `(id, pos)` for picking.
-    pub(crate) pick: Vec<(u32, Pos2)>,
+}
+
+/// Everything the comparison table depends on. Results whose key differs from
+/// the current one are stale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct QueryKey {
+    mode: QueryMode,
+    q: Point3,
+    radius: f32,
+    knn_k: usize,
+    params: Params,
+    model_version: u64,
 }
 
 pub(crate) struct App {
@@ -94,19 +106,20 @@ pub(crate) struct App {
     pub(crate) split: SplitPolicy,
     pub(crate) leaf_capacity: usize,
 
-    pub(crate) query_atom: u32,
+    /// Atom the query point was taken from; `None` for a free point.
+    pub(crate) query_atom: Option<u32>,
     pub(crate) query: Option<Point3>,
 
     pub(crate) last: Option<RunResult>,
     /// O(1) hit lookup table indexed by atom slot id, kept in sync with `last`.
     hit_mask: Vec<bool>,
     /// Inputs `last` was computed for (used to detect stale results).
-    pub(crate) last_key: Option<(QueryMode, IndexKind, Point3, f32, usize, Params)>,
-    /// Set when the radius/k slider or query atom changed; cleared on re-run.
-    pub(crate) query_dirty_since: Option<Instant>,
+    last_key: Option<(QueryKey, IndexKind)>,
+    /// End and duration of the last automatic recomputation.
+    last_refresh: Option<(Instant, Duration)>,
     pub(crate) compare: Vec<CompareRow>,
     /// Query inputs the comparison table was computed for.
-    pub(crate) compare_key: Option<(QueryMode, Point3, f32, usize, Params)>,
+    compare_key: Option<QueryKey>,
     /// "Show diff vs BruteForce" and the diff of the last run.
     pub(crate) show_diff: bool,
     pub(crate) diff: Option<HitDiff>,
@@ -128,8 +141,6 @@ pub(crate) struct App {
     pub(crate) slab_thickness: f32,
     /// Use an alabaster light canvas for classroom projection.
     pub(crate) light_canvas: bool,
-    /// Scale viewport overlay/legend text to 1.25x for projection.
-    pub(crate) presenter_scale: bool,
     /// Bumped whenever the atom set changes, to invalidate the projection.
     pub(crate) model_version: u64,
     pub(crate) projection: Projection,
@@ -168,12 +179,12 @@ impl App {
             cell_size: defaults.cell_size,
             split: defaults.kd.split_policy,
             leaf_capacity: defaults.kd.leaf_capacity,
-            query_atom: 0,
+            query_atom: None,
             query: None,
             last: None,
             hit_mask: Vec::new(),
             last_key: None,
-            query_dirty_since: None,
+            last_refresh: None,
             compare: Vec::new(),
             compare_key: None,
             show_diff: false,
@@ -190,7 +201,6 @@ impl App {
             slab: false,
             slab_thickness: 6.0,
             light_canvas: false,
-            presenter_scale: false,
             model_version: 0,
             projection: Projection::default(),
         };
@@ -208,6 +218,18 @@ impl App {
                 leaf_capacity: self.leaf_capacity,
             },
         }
+    }
+
+    /// Key of the current inputs; `None` without a query point.
+    fn query_key(&self) -> Option<QueryKey> {
+        self.query.map(|q| QueryKey {
+            mode: self.query_mode,
+            q,
+            radius: self.radius,
+            knn_k: self.knn_k,
+            params: self.params(),
+            model_version: self.model_version,
+        })
     }
 
     #[inline]
@@ -272,8 +294,8 @@ impl App {
             0.5 * (lo.y + hi.y),
             0.5 * (lo.z + hi.z),
         );
-        self.query_atom = engine.nearest_live_to(center).unwrap_or(0);
-        self.query = engine.point(self.query_atom);
+        self.query_atom = engine.nearest_live_to(center);
+        self.query = self.query_atom.and_then(|id| engine.point(id));
         self.engine = Some(engine);
         self.loaded = Some(Loaded {
             name,
@@ -289,7 +311,6 @@ impl App {
         self.last = None;
         self.hit_mask.clear();
         self.last_key = None;
-        self.query_dirty_since = None;
         self.diff = None;
         self.trace = None;
         self.knn_radius = 0.0;
@@ -310,9 +331,8 @@ impl App {
             && let Some(id) = engine.nearest_live_to(pocket.centroid)
         {
             self.selected_ligand = Some(idx);
-            self.query_atom = id;
+            self.query_atom = Some(id);
             self.query = engine.point(id);
-            self.query_dirty_since = None;
             self.status = Ok(format!(
                 "Jumped to {} {}:{} pocket centroid {} (atom {id}).",
                 pocket.res_name,
@@ -321,6 +341,7 @@ impl App {
                 fmt_point(pocket.centroid)
             ));
             self.run_query();
+            self.compare_all();
         }
     }
 
@@ -341,17 +362,9 @@ impl App {
                     r
                 }
             };
-            let ran_kind = res.kind;
             self.last = Some(res);
-            self.last_key = Some((
-                self.query_mode,
-                ran_kind,
-                q,
-                self.radius,
-                self.knn_k,
-                params,
-            ));
         }
+        self.last_key = self.query_key().map(|k| (k, self.kind));
         self.sync_hit_mask();
         self.update_diff();
         self.update_trace();
@@ -391,8 +404,8 @@ impl App {
                 QueryMode::Radius => engine.compare_all(q, self.radius),
                 QueryMode::Knn => engine.compare_knn(q, self.knn_k),
             };
-            self.compare_key = Some((self.query_mode, q, self.radius, self.knn_k, params));
         }
+        self.compare_key = self.query_key();
     }
 
     pub(crate) fn insert_batch(&mut self, count: usize) {
@@ -415,28 +428,13 @@ impl App {
         }
     }
 
+    /// Deletes the selected atom (if any) and then the lowest live ids.
     pub(crate) fn delete_batch(&mut self, count: usize) {
         let params = self.params();
         if let Some(engine) = self.engine.as_mut() {
             engine.set_params(params);
-            let mut targets: Vec<u32> = Vec::with_capacity(count);
-            if engine.point(self.query_atom).is_some() {
-                targets.push(self.query_atom);
-            }
-            if targets.len() < count {
-                let skip = targets.first().copied();
-                for (id, _) in engine.live() {
-                    if Some(id) == skip {
-                        continue;
-                    }
-                    targets.push(id);
-                    if targets.len() >= count {
-                        break;
-                    }
-                }
-            }
             let mut removed = 0;
-            for id in targets {
+            for id in engine.delete_targets(self.query_atom, count) {
                 if engine.remove(id) {
                     self.inserted.remove(&id);
                     removed += 1;
@@ -450,15 +448,31 @@ impl App {
         }
     }
 
+    /// The selected atom if it is still live; `None` for a free query point.
+    pub(crate) fn live_selection(&self) -> Option<u32> {
+        let engine = self.engine.as_ref()?;
+        self.query_atom.filter(|&id| engine.point(id).is_some())
+    }
+
+    /// Deletes the selected atom only; does nothing for a free query point.
+    pub(crate) fn delete_selected(&mut self) {
+        if self.live_selection().is_some() {
+            self.delete_batch(1);
+        }
+    }
+
     pub(crate) fn reset_edits(&mut self) {
         if self.base_points.is_empty() {
             return;
         }
         let engine = Engine::new(&self.base_points, self.params());
-        if engine.point(self.query_atom).is_none() {
-            self.query_atom = 0;
+        // A free query point stays; a selected atom that was inserted later no
+        // longer exists, so fall back to atom 0.
+        if let Some(id) = self.query_atom {
+            let id = if engine.point(id).is_some() { id } else { 0 };
+            self.query_atom = Some(id);
+            self.query = engine.point(id);
         }
-        self.query = engine.point(self.query_atom);
         self.engine = Some(engine);
         self.inserted.clear();
         self.after_edit(format!(
@@ -475,42 +489,51 @@ impl App {
     }
 
     pub(crate) fn select_atom(&mut self, id: u32) {
-        self.query_atom = id;
+        self.query_atom = Some(id);
         if let Some(p) = self.engine.as_ref().and_then(|e| e.point(id)) {
             self.query = Some(p);
-            self.query_dirty_since = Some(Instant::now());
         }
     }
 
-    fn query_debounce(&mut self, ctx: &egui::Context) {
-        let Some(since) = self.query_dirty_since else {
+    /// Queries at `q`, which need not be an atom.
+    pub(crate) fn select_free_point(&mut self, q: Point3) {
+        self.query_atom = None;
+        self.query = Some(q);
+    }
+
+    /// Brings the query result and the comparison table up to date with the
+    /// inputs. Throttled: while an input keeps changing (slider drag) this runs
+    /// at most every `REFRESH_PAUSE`, and the last change is always picked up.
+    fn refresh_if_stale(&mut self, ctx: &egui::Context) {
+        let key = self.query_key();
+        let query_stale = self.last_key != key.map(|k| (k, self.kind));
+        let compare_stale = self.compare_key != key;
+        if self.engine.is_none() || !(query_stale || compare_stale) {
             return;
-        };
-        let large = self
-            .engine
-            .as_ref()
-            .is_some_and(|e| e.live_count() > LARGE_STRUCTURE_ATOMS);
-        let delay = if large {
-            RADIUS_DEBOUNCE_LARGE
-        } else {
-            RADIUS_DEBOUNCE
-        };
-        let elapsed = since.elapsed();
-        if elapsed >= delay {
-            self.query_dirty_since = None;
-            self.run_query();
-        } else {
-            ctx.request_repaint_after(delay - elapsed);
         }
+        if let Some((end, took)) = self.last_refresh {
+            let pause = REFRESH_PAUSE.max(took * REFRESH_PAUSE_FACTOR);
+            let since = end.elapsed();
+            if since < pause {
+                ctx.request_repaint_after(pause - since);
+                return;
+            }
+        }
+        let start = Instant::now();
+        if query_stale {
+            self.run_query();
+        }
+        if compare_stale {
+            self.compare_all();
+        }
+        self.last_refresh = Some((Instant::now(), start.elapsed()));
+        ctx.request_repaint(); // show the new results
     }
-}
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.query_debounce(ui.ctx());
+    fn show(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("controls")
             .resizable(true)
-            .default_size(560.0)
+            .default_size(660.0)
             .min_size(380.0)
             .max_size(900.0)
             .show(ui, |ui| {
@@ -519,9 +542,165 @@ impl eframe::App for App {
                     .show(ui, |ui| self.controls(ui));
             });
         egui::CentralPanel::default().show(ui, |ui| self.view(ui));
+        self.refresh_if_stale(ui.ctx());
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
     }
 }
 
 pub(crate) fn fmt_point(p: Point3) -> String {
     format!("({:.2}, {:.2}, {:.2})", p.x, p.y, p.z)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Event, PointerButton, RawInput, vec2};
+
+    const SCREEN: egui::Vec2 = vec2(1400.0, 900.0);
+
+    /// One headless frame with the given input events.
+    fn frame(app: &mut App, ctx: &egui::Context, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.show(ui));
+        output.textures_delta.clear(); // nothing is painted; egui insists
+    }
+
+    fn click(app: &mut App, ctx: &egui::Context, pos: Pos2) {
+        frame(app, ctx, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let press = Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(app, ctx, vec![press]);
+        }
+    }
+
+    /// App showing a small extreme cloud, after the first frames.
+    fn app(ctx: &egui::Context) -> App {
+        let mut app = App::new();
+        app.synthetic_kind = SyntheticKind::Extreme;
+        app.synthetic_n = 2_000;
+        app.load_synthetic();
+        frame(&mut app, ctx, vec![]);
+        frame(&mut app, ctx, vec![]);
+        app
+    }
+
+    fn canvas(app: &App) -> Rect {
+        app.projection.key.expect("canvas was drawn").1
+    }
+
+    /// Lets the throttle expire and runs one frame.
+    fn settle(app: &mut App, ctx: &egui::Context) {
+        app.last_refresh = None;
+        frame(app, ctx, vec![]);
+        assert_eq!(app.compare_key, app.query_key());
+        assert_eq!(app.last_key, app.query_key().map(|k| (k, app.kind)));
+        assert!(app.compare.iter().all(|r| r.matches_brute));
+    }
+
+    #[test]
+    fn click_on_empty_canvas_sets_a_free_query_point() {
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx);
+        assert!(app.query_atom.is_some());
+        app.show_diff = true;
+
+        let rect = canvas(&app);
+        let corner = rect.left_top() + vec2(30.0, 60.0);
+        click(&mut app, &ctx, corner);
+        assert_eq!(app.query_atom, None);
+        let q = app.query.unwrap();
+        assert_eq!(q, app.camera.unproject(corner, rect));
+        settle(&mut app, &ctx);
+        assert_eq!(
+            app.trace.as_ref().unwrap().hits,
+            app.last.as_ref().unwrap().hits
+        );
+        assert!(app.diff.as_ref().unwrap().is_empty());
+
+        app.query_mode = QueryMode::Knn;
+        settle(&mut app, &ctx);
+        assert_eq!(app.compare.len(), 2);
+        assert_eq!(app.last.as_ref().unwrap().hits.len(), app.knn_k);
+
+        // Editing with a free query point: no atom to delete, inserts go near q.
+        app.query_mode = QueryMode::Radius;
+        app.kind = IndexKind::DynamicKdTree;
+        let live = |app: &App| app.engine.as_ref().unwrap().live_count();
+        app.delete_selected();
+        assert_eq!(live(&app), 2_000);
+        app.insert_batch(3);
+        assert_eq!(app.last.as_ref().unwrap().hits.len(), 3);
+        app.delete_batch(25);
+        assert_eq!(live(&app), 1_978);
+        app.reset_edits();
+        assert_eq!((live(&app), app.query), (2_000, Some(q)));
+        settle(&mut app, &ctx);
+    }
+
+    #[test]
+    fn click_on_an_atom_selects_it_and_it_can_be_deleted() {
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx);
+        app.select_free_point(Point3::default());
+        let (id, pos, _) = app.projection.atoms[0];
+        click(&mut app, &ctx, pos);
+        assert_eq!(app.query_atom, Some(id));
+        assert_eq!(app.query, app.engine.as_ref().unwrap().point(id));
+        settle(&mut app, &ctx);
+
+        app.delete_selected();
+        assert_eq!(app.engine.as_ref().unwrap().live_count(), 1_999);
+        assert_eq!(app.live_selection(), None);
+        app.delete_selected(); // already gone: must not delete another atom
+        assert_eq!(app.engine.as_ref().unwrap().live_count(), 1_999);
+    }
+
+    #[test]
+    fn hidden_atoms_do_not_block_a_free_point() {
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx);
+        app.hits_only = true;
+        app.radius = 1.0;
+        settle(&mut app, &ctx);
+        let hidden = app
+            .projection
+            .atoms
+            .iter()
+            .find(|&&(id, p, _)| !app.is_hit(id) && p.distance(canvas(&app).center()) > 200.0);
+        let pos = hidden.expect("a background atom").1;
+        click(&mut app, &ctx, pos);
+        assert_eq!(app.query_atom, None);
+    }
+
+    #[test]
+    fn slider_changes_are_throttled_but_never_lost() {
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx);
+        settle(&mut app, &ctx);
+        app.last_refresh = Some((Instant::now(), Duration::from_secs(60)));
+        let before = app.compare_key;
+        app.radius = 5.5;
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(app.compare_key, before, "inside the pause: no index work");
+        settle(&mut app, &ctx);
+        assert_eq!(app.compare_key.unwrap().radius, 5.5);
+
+        app.cell_size = 9.0;
+        app.kind = IndexKind::UniformGrid;
+        settle(&mut app, &ctx);
+    }
 }
