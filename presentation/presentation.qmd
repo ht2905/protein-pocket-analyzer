@@ -17,7 +17,7 @@ format:
     transition: fade
     transition-speed: fast
     theme: [default, editorial_reveal.scss]
-    embed-resources: false
+    embed-resources: true
     code-line-numbers: false
     highlight-style: github
 title-slide-attributes:

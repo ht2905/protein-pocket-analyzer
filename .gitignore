@@ -87,5 +87,6 @@ data/synthetic/
 /target
 results/
 
-# Quarto cache
+# Quarto cache and non-embedded build artifacts (presentation.html is tracked)
 .quarto/
+presentation/presentation_files/
