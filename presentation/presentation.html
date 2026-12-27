@@ -1,0 +1,1307 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<script src="presentation_files/libs/clipboard/clipboard.min.js"></script>
+<script src="presentation_files/libs/quarto-html/tabby.min.js"></script>
+<script src="presentation_files/libs/quarto-html/popper.min.js"></script>
+<script src="presentation_files/libs/quarto-html/tippy.umd.min.js"></script>
+<link href="presentation_files/libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="presentation_files/libs/quarto-html/light-border.css" rel="stylesheet">
+<link href="presentation_files/libs/quarto-html/quarto-syntax-highlighting-1ade7394336d1331d49f32fb095297b4.css" rel="stylesheet" id="quarto-text-highlighting-styles"><meta charset="utf-8">
+  <meta name="generator" content="quarto-1.11.10">
+
+  <meta name="author" content="Trần Quốc Hoàng (BTBTWE24036)">
+  <meta name="author" content="Nguyễn Phước Lộc (ITCSIU24051) · UniformGrid &amp; CSR">
+  <meta name="dcterms.date" content="2026-12-28">
+  <title>Adaptive 3D Spatial Trees &amp; Exact k-NN</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="presentation_files/libs/revealjs/dist/reset.css">
+  <link rel="stylesheet" href="presentation_files/libs/revealjs/dist/reveal.css">
+  <style>
+    /* Default styles provided by pandoc.
+    ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+    */
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: 1.5em;}
+    div.column{flex: auto;}
+    @media screen {
+    div.columns{gap: min(4vw, 1.5em);}
+    div.column{overflow-x: auto;}
+    }
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    ul.task-list{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+      }
+    pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+    div.sourceCode
+      { color: #24292e;  }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span { color: #24292e; } /* Normal */
+    code span.al { color: #ff5555; font-weight: bold; } /* Alert */
+    code span.an { color: #6a737d; } /* Annotation */
+    code span.at { color: #d73a49; } /* Attribute */
+    code span.bn { color: #005cc5; } /* BaseN */
+    code span.bu { color: #d73a49; } /* BuiltIn */
+    code span.cf { color: #d73a49; } /* ControlFlow */
+    code span.ch { color: #032f62; } /* Char */
+    code span.cn { color: #005cc5; } /* Constant */
+    code span.co { color: #6a737d; } /* Comment */
+    code span.cv { color: #6a737d; } /* CommentVar */
+    code span.do { color: #6a737d; } /* Documentation */
+    code span.dt { color: #d73a49; } /* DataType */
+    code span.dv { color: #005cc5; } /* DecVal */
+    code span.er { color: #ff5555; text-decoration: underline; } /* Error */
+    code span.ex { color: #d73a49; font-weight: bold; } /* Extension */
+    code span.fl { color: #005cc5; } /* Float */
+    code span.fu { color: #6f42c1; } /* Function */
+    code span.im { color: #032f62; } /* Import */
+    code span.in { color: #6a737d; } /* Information */
+    code span.kw { color: #d73a49; } /* Keyword */
+    code span.op { color: #24292e; } /* Operator */
+    code span.ot { color: #6f42c1; } /* Other */
+    code span.pp { color: #d73a49; } /* Preprocessor */
+    code span.re { color: #6a737d; } /* RegionMarker */
+    code span.sc { color: #005cc5; } /* SpecialChar */
+    code span.ss { color: #032f62; } /* SpecialString */
+    code span.st { color: #032f62; } /* String */
+    code span.va { color: #e36209; } /* Variable */
+    code span.vs { color: #032f62; } /* VerbatimString */
+    code span.wa { color: #ff5555; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="presentation_files/libs/revealjs/dist/theme/quarto-96b90feb10a2e75c56622849125e5597.css">
+  <link href="presentation_files/libs/revealjs/plugin/quarto-line-highlight/line-highlight.css" rel="stylesheet">
+  <link href="presentation_files/libs/revealjs/plugin/reveal-menu/menu.css" rel="stylesheet">
+  <link href="presentation_files/libs/revealjs/plugin/reveal-menu/quarto-menu.css" rel="stylesheet">
+  <link href="presentation_files/libs/revealjs/plugin/quarto-support/footer.css" rel="stylesheet">
+  <style type="text/css">
+    .reveal div.sourceCode {
+      margin: 0;
+      overflow: auto;
+    }
+    .reveal div.hanging-indent {
+      margin-left: 1em;
+      text-indent: -1em;
+    }
+    .reveal .slide:not(.center) {
+      height: 100%;
+    }
+    .reveal .slide.scrollable {
+      overflow-y: auto;
+    }
+    .reveal .footnotes {
+      height: 100%;
+      overflow-y: auto;
+    }
+    .reveal .slide .absolute {
+      position: absolute;
+      display: block;
+    }
+    .reveal .footnotes ol {
+      counter-reset: ol;
+      list-style-type: none; 
+      margin-left: 0;
+    }
+    .reveal .footnotes ol li:before {
+      counter-increment: ol;
+      content: counter(ol) ". "; 
+    }
+    .reveal .footnotes ol li > p:first-child {
+      display: inline-block;
+    }
+    .reveal .slide ul,
+    .reveal .slide ol {
+      margin-bottom: 0.5em;
+    }
+    .reveal .slide ul li,
+    .reveal .slide ol li {
+      margin-top: 0.4em;
+      margin-bottom: 0.2em;
+    }
+    .reveal .slide ul[role="tablist"] li {
+      margin-bottom: 0;
+    }
+    .reveal .slide ul li > *:first-child,
+    .reveal .slide ol li > *:first-child {
+      margin-block-start: 0;
+    }
+    .reveal .slide ul li > *:last-child,
+    .reveal .slide ol li > *:last-child {
+      margin-block-end: 0;
+    }
+    .reveal .slide .columns:nth-child(3) {
+      margin-block-start: 0.8em;
+    }
+    .reveal blockquote {
+      box-shadow: none;
+    }
+    .reveal .tippy-content>* {
+      margin-top: 0.2em;
+      margin-bottom: 0.7em;
+    }
+    .reveal .tippy-content>*:last-child {
+      margin-bottom: 0.2em;
+    }
+    .reveal .slide > img.stretch.quarto-figure-center,
+    .reveal .slide > img.r-stretch.quarto-figure-center {
+      display: block;
+      margin-left: auto;
+      margin-right: auto; 
+    }
+    .reveal .slide > img.stretch.quarto-figure-left,
+    .reveal .slide > img.r-stretch.quarto-figure-left  {
+      display: block;
+      margin-left: 0;
+      margin-right: auto; 
+    }
+    .reveal .slide > img.stretch.quarto-figure-right,
+    .reveal .slide > img.r-stretch.quarto-figure-right  {
+      display: block;
+      margin-left: auto;
+      margin-right: 0; 
+    }
+  </style>
+</head>
+<body class="quarto-light">
+  <div class="reveal">
+    <div class="slides">
+
+<section id="title-slide" data-background-image="figures/fig-00_3d-point-cloud.svg" data-background-position="94% 38%" data-background-repeat="no-repeat" data-background-size="42% auto" class="quarto-title-block center">
+  <h1 class="title">Adaptive 3D Spatial Trees &amp; Exact k-NN</h1>
+  <p class="subtitle">Static KD-Tree, Bounded Max-Heap k-NN, and DynamicKdTree: mechanics, proofs, and benchmarks</p>
+
+<div class="quarto-title-authors">
+<div class="quarto-title-author">
+<div class="quarto-title-author-name">
+Trần Quốc Hoàng (BTBTWE24036)
+</div>
+</div>
+<div class="quarto-title-author">
+<div class="quarto-title-author-name">
+Nguyễn Phước Lộc (ITCSIU24051) · UniformGrid &amp; CSR
+</div>
+</div>
+</div>
+
+  <p class="date">2026-12-28</p>
+</section>
+<section id="from-fixed-grids-to-adaptive-3d-trees" class="slide level2 section-slide">
+<h2>From fixed grids to adaptive 3D trees</h2>
+<p><span class="eyebrow">Part 1 · Static KD-Tree</span></p>
+<p>Fixed grids assume uniform density and a known radius. A KD-Tree places each cut on the actual points, so it handles skewed shapes, changing radii, and exact <em>k</em>-NN.</p>
+</section>
+<section id="kd-tree-cuts-the-widest-point-spread-at-the-median" class="slide level2">
+<h2>KD-Tree cuts the widest point spread at the median</h2>
+<div class="eyebrow-row">
+<p><span><span class="crumb-active">1. KD-Tree</span> · 2. Max-Heap &amp; k-NN · 3. Dynamic KD-Tree · 4. Benchmarks</span></p>
+</div>
+<div class="rule-strip">
+<p>Split along <code>argmax(max − min)</code> of remaining points at index <code>mid = ⌊n/2⌋</code> (equal counts, not box center); Preorder DFS finishes Left before Right.</p>
+<p><span class="rule-cost">O(n log n) build · O(n) space</span></p>
+</div>
+<iframe class="widget-frame compact" src="widgets/kdtree_splits.html?embed=1&amp;bg=alabaster" title="Interactive KD-Tree Splits Stepper" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p>Production benchmarks stop at leaf bucket <code>B = 16</code> inside one flat <code>Vec&lt;KdNode&gt;</code> arena.</p>
+</div>
+<aside class="notes">
+<p>Walk through Splits #1–#3 on three key points: 1. Why x = 8.5 instead of box center 16/2 = 8.0? Index 6//2 = 3 in sorted x is A0 (8.5), giving equal point counts (3 left, 3 right). 2. Why Left next? Deterministic Preorder DFS (Node -&gt; Left -&gt; Right). 3. Why Split #3 cuts y again (at 9.5) instead of z? LongestSpread measures remaining points {A2, A4}: dy = 3.5 &gt; dx = 2.5 &gt; dz = 1.5.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="quickselect-finds-the-median-in-on-without-sorting" class="slide level2">
+<h2>Quickselect finds the median in O(n) without sorting</h2>
+<div class="eyebrow-row">
+<p><span><span class="crumb-active">1. KD-Tree</span> · 2. Max-Heap &amp; k-NN · 3. Dynamic KD-Tree · 4. Benchmarks</span></p>
+</div>
+<div class="rule-strip">
+<p><strong>Why not Binary Search or Sort?</strong> Data is unsorted; Quickselect partitions around a pivot and recurses into <strong>only one half</strong> until pivot lands on <code>mid</code>.</p>
+<p><span class="rule-cost">O(n) expected · O(1) space</span></p>
+</div>
+<iframe class="widget-frame compact" src="widgets/quickselect_median.html?embed=1&amp;bg=alabaster" title="Interactive Quickselect Median Stepper" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p>Rust’s <code>select_nth_unstable_by</code> uses <strong>introselect</strong> (falls back to median-of-medians), which guarantees <code>O(n)</code> worst-case and keeps KD-Tree build at <code>O(n log n)</code> instead of <code>O(n log² n)</code>.</p>
+</div>
+<aside class="notes">
+<ol type="1">
+<li>Emphasize the contrast: Binary Search cannot run on unsorted coordinates; full QuickSort recurses into both halves (O(n log n) per split -&gt; O(n log² n) build).</li>
+<li>Quickselect discards the wrong half every round: 5 + 3 + 1 = 9 checks.</li>
+</ol>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="range-query-descends-near-first-and-prunes-by-wall-distance" class="slide level2">
+<h2>Range query descends near-first and prunes by wall distance</h2>
+<div class="eyebrow-row">
+<p><span><span class="crumb-active">1. KD-Tree</span> · 2. Max-Heap &amp; k-NN · 3. Dynamic KD-Tree · 4. Benchmarks</span></p>
+<p><span class="scorecard">6-point cloud: 6 → 4 checks</span></p>
+</div>
+<div class="rule-strip">
+<p>Visit <code>q</code>’s side of the split plane first; on backtrack, skip the far subtree whenever <code>|q[axis] − split| &gt; r</code>.</p>
+<p><span class="rule-cost">O(log n + k) local</span></p>
+</div>
+<iframe class="widget-frame compact" src="widgets/kdtree_range.html?embed=1&amp;bg=alabaster" title="Interactive KD-Tree Range Query Stepper" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p><strong>Exactness invariant:</strong> Every point in the far subtree lies at distance <code>≥ |q[axis] − split| &gt; r</code> from <code>q</code>, so pruning can never drop a valid hit (<code>matches_brute = true</code>).</p>
+</div>
+<aside class="notes">
+<ol type="1">
+<li>Step straight to Leaf A2 (hit, d² = 1.50 &lt;= 6.76), then backtrack to y = 9.5: |6.5 - 9.5| = 3.0 &gt; 2.6 -&gt; prune A4 in O(1).</li>
+<li>Backtrack across x = 8.5 (Δ = 2.0 &lt;= 2.6) to catch A0, then prune A3 (Δ = 8.0 &gt; 2.6).</li>
+<li>Zero false negatives — exact parity with BruteForce.</li>
+</ol>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="why-kd-tree-build-is-on-log-n-and-local-queries-stay-fast" class="slide level2">
+<h2>Why KD-Tree build is O(n log n) and local queries stay fast</h2>
+<div class="eyebrow-row">
+<p><span><span class="crumb-active">1. KD-Tree</span> · 2. Max-Heap &amp; k-NN · 3. Dynamic KD-Tree · 4. Benchmarks</span></p>
+</div>
+<div class="proof-grid">
+<div class="proof-block ochre">
+<p><span class="proof-title">1. Quickselect Median <span class="proof-bound">O(n) time · O(1) space</span></span></p>
+<p>Each pass scans the active slice and drops the wrong half forever (<code>n + n/2 + n/4 + … &lt; 2n</code>). Unlike QuickSort, it never recurses into both halves.</p>
+</div>
+<div class="proof-block">
+<p><span class="proof-title">2. KD-Tree Build <span class="proof-bound">O(n log n) time · O(n) space</span></span></p>
+<p>Halving the points at each cut creates <code>log₂(n)</code> levels. Every level partitions <code>n</code> points total (<code>O(n)</code> per level) → <strong><code>O(n log n)</code></strong> time, packed into <code>≤ 2n</code> flat nodes (<strong><code>O(n)</code></strong> space).</p>
+</div>
+<div class="proof-block">
+<p><span class="proof-title">3. 3D Range Query <span class="proof-bound">O(log n + k) local · O(n<sup>2/3</sup> + k) box</span></span></p>
+<p><strong>Small <code>r</code>:</strong> Walk <code>O(log n)</code> steps to <code>q</code>’s leaf; most far walls fail <code>|q[axis] − split| ≤ r</code>.</p>
+<p><strong>Large 3D box:</strong> A boundary plane cuts 4 of 8 octants every 3 splits → <strong><code>O(n<sup>2/3</sup> + k)</code></strong>.</p>
+</div>
+<div class="proof-block warn">
+<p><span class="proof-title">4. When Pruning Fails <span class="proof-bound">O(n) worst case</span></span></p>
+<p>If <code>r</code> spans the whole cloud, or <code>Cyclic</code> cuts form thin pencil leaves that every sphere touches, no branch prunes and search scans all <code>n</code> points. <code>LongestSpread</code> keeps leaves cube-like.</p>
+</div>
+</div>
+<aside class="notes">
+<p>Plain-English spoken proofs (keep the exact recurrences ready only if the professor asks): 1. Quickselect: throwing away half every pass gives n + n/2 + n/4 + … &lt; 2n = O(n) (vs QuickSort’s 2T(n/2) + n = O(n log n)). Rust’s introselect guarantees O(n) worst-case. 2. Build: log2(n/B) levels × O(n) total work per level = O(n log n). 3. Range query: tight radius skips almost all branches -&gt; O(log n + k). If asked for Lee &amp; Wong (1977): a plane hits at most 4 of 8 octants after 3 axis cuts -&gt; T(n) = 4T(n/8) + O(1) = O(n^(2/3)).</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="longestspread-cuts-needle-query-work-3.3-over-cyclic" class="slide level2">
+<h2>LongestSpread cuts needle query work 3.3× over Cyclic</h2>
+<div class="eyebrow-row">
+<p><span><span class="crumb-active">1. KD-Tree</span> · 2. Max-Heap &amp; k-NN · 3. Dynamic KD-Tree · 4. Benchmarks</span></p>
+</div>
+
+<img data-src="figures/fig-06_ablation-needle.svg" class="r-stretch"><div class="slide-note">
+<p>Synthetic 100:1 needle (<code>n = 100,000</code>, <code>r = 4 Å</code>, leaf <code>B = 16</code>, 200 queries, <code>--release</code>, <code>results/kdtree_sweep.csv</code>).</p>
+</div>
+<aside class="notes">
+<p>Cyclic blindly slices the skinny y and z axes of a 100:1 needle, creating long pencils that every query sphere intersects. LongestSpread slices the longest spread first, keeping boxes cube-like and cutting work 3.3×.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="bounded-max-heap-exact-k-nn" class="slide level2 section-slide">
+<h2>Bounded Max-Heap &amp; Exact <em>k</em>-NN</h2>
+<p><span class="eyebrow">Part 2 · Max-Heap + k-NN</span></p>
+<p>A size-<em>k</em> Max-Heap turns exact <em>k</em>-NN into a shrinking-radius search, which is where KD-Tree outperforms UniformGrid.</p>
+</section>
+<section id="a-size-k-max-heap-tracks-the-k-worst-neighbor-in-o1" class="slide level2">
+<h2>A size-k Max-Heap tracks the #k worst neighbor in O(1)</h2>
+<div class="eyebrow-row">
+<p><span>1. KD-Tree · <span class="crumb-active">2. Max-Heap &amp; k-NN</span> · 3. Dynamic KD-Tree · 4. Benchmarks</span></p>
+</div>
+<div class="rule-strip">
+<p><strong>Why Max-Heap for smallest <em>k</em>?</strong> We need the <strong>worst</strong> kept distance (<code>#k</code>) at <code>heap[0]</code> in <code>O(1)</code> to reject farther points immediately or evict it in <code>O(log k)</code>.</p>
+<p><span class="rule-cost">O(1) peek · O(log k) update</span></p>
+</div>
+<iframe class="widget-frame compact" src="widgets/max_heap_alone.html?embed=1&amp;bg=alabaster" title="Interactive Bounded Max-Heap Stepper (k = 3)" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p>A Min-Heap puts <code>#1</code> closest on top, which cannot test whether a new point beats <code>#k</code>; a Max-Heap puts <code>#k</code> at <code>heap[0]</code>.</p>
+</div>
+<aside class="notes">
+<p>Explain why a MAX-heap finds the k SMALLEST distances: - A Min-Heap puts #1 closest on top, which does not tell you whether a new point beats #k. - A Max-Heap puts #k (the largest of the k best) at heap[0]: O(1) peek to reject (15 &gt;= 9), O(log k) sift_down to evict (9 &lt; 21).</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="kd-tree-max-heap-shrinks-the-search-bubble-to-prune-branches" class="slide level2">
+<h2>KD-Tree + Max-Heap shrinks the search bubble to prune branches</h2>
+<div class="eyebrow-row">
+<p><span>1. KD-Tree · <span class="crumb-active">2. Max-Heap &amp; k-NN</span> · 3. Dynamic KD-Tree · 4. Benchmarks</span></p>
+<p><span class="scorecard">6-point cloud: 6 → 4 checks</span></p>
+</div>
+<div class="rule-strip">
+<p>While <code>len(heap) &lt; k</code>, cutoff is <code>∞</code>. Once full, <code>heap[0]</code> is <code>r²</code>; prune far subtrees if <code>(q[axis] − split)² &gt; heap[0]</code>.</p>
+<p><span class="rule-cost">O(log n + k log k) avg</span></p>
+</div>
+<iframe class="widget-frame compact" src="widgets/kdtree_knn.html?embed=1&amp;bg=alabaster" title="Interactive KD-Tree + Max-Heap k-NN Stepper (k = 2)" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p>Key moment (Step 8 → 9): <code>A0 (4.00)</code> evicts <code>A4 (21.25)</code>, shrinking <code>r²</code> 5.3× so wall <code>#5 (x = 9.5)</code> prunes <code>Leaf #4</code>.</p>
+</div>
+<aside class="notes">
+<p>Walk the exact mechanics: 1. Near-first descent hits Leaf #1 {A2, A4} immediately; heap fills with A4 (21.25) at root. 2. Crossing x = 8.5 finds A0 (4.00 &lt; 21.25), evicting A4 and shrinking r² from 21.25 to 4.00. 3. Backtracking to x = 9.5 checks Δ² = (6.5 - 9.5)² = 9.00 &gt; 4.00 -&gt; prunes Leaf #4 completely!</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="why-kd-tree-max-heap-beats-sorting-and-grids-on-exact-k-nn" class="slide level2">
+<h2>Why KD-Tree + Max-Heap beats sorting and grids on exact k-NN</h2>
+<div class="eyebrow-row">
+<p><span>1. KD-Tree · <span class="crumb-active">2. Max-Heap &amp; k-NN</span> · 3. Dynamic KD-Tree · 4. Benchmarks</span></p>
+</div>
+<table class="caption-top">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Method</th>
+<th style="text-align: left;">Time complexity</th>
+<th style="text-align: left;">Extra space</th>
+<th style="text-align: left;">Rough ops (<code>n = 100k</code>, <code>k = 10</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Sort all <code>n</code> distances (<code>BruteForce</code>)</td>
+<td style="text-align: left;"><code>O(n log n)</code></td>
+<td style="text-align: left;"><code>O(n)</code></td>
+<td style="text-align: left;">~1,660,000 <em>(sorts points we discard)</em></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Brute force + size-<code>k</code> Max-Heap</td>
+<td style="text-align: left;"><code>O(n log k)</code></td>
+<td style="text-align: left;"><code>O(k)</code></td>
+<td style="text-align: left;">~330,000 <em>(scans every point)</em></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>UniformGrid</code> expanding shells</td>
+<td style="text-align: left;"><code>O(cells + m log k)</code></td>
+<td style="text-align: left;"><code>O(k)</code></td>
+<td style="text-align: left;">Fast when dense; stalls on empty voids / skewed clusters</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong><code>KdTree</code> + Bounded Max-Heap</strong></td>
+<td style="text-align: left;"><strong><code>O(log n + k log k)</code> avg</strong> <em>(worst <code>O(n log k)</code>)</em></td>
+<td style="text-align: left;"><strong><code>O(k + log n)</code></strong></td>
+<td style="text-align: left;"><strong>~50 ops</strong> typical <em>(adapts to local density)</em></td>
+</tr>
+</tbody>
+</table>
+<div class="proof-grid three-col">
+<div class="proof-block ochre">
+<p><span class="proof-title">1. Tiny Heap <span class="proof-bound">O(1) peek · O(log k) edit</span></span></p>
+<p>Worst kept neighbor <code>#k</code> sits at <code>heap[0]</code> (<strong>1 lookup</strong>). Capped at <strong><code>k</code></strong> (not <code>n</code>), updates take <code>≤ log₂(k)</code> swaps (<code>k = 10 ⇒ ≤ 3</code>, even at <code>n = 10⁶</code>).</p>
+</div>
+<div class="proof-block">
+<p><span class="proof-title">2. Typical Query <span class="proof-bound">O(log n + k log k)</span></span></p>
+<p>Descend <code>O(log n)</code> to <code>q</code>’s leaf, tighten <code>heap[0]</code> early, and prune most branches. Only <code>~O(k)</code> candidates touch the heap (<code>O(log k)</code> each).</p>
+</div>
+<div class="proof-block warn">
+<p><span class="proof-title">3. Worst Case <span class="proof-bound">O(n log k)</span></span></p>
+<p>If all <code>n</code> points sit on a hollow sphere equidistant from <code>q</code>, the search sphere crosses every wall and checks all <code>n</code> points. Extra space stays <code>O(k + log n)</code>.</p>
+</div>
+</div>
+<aside class="notes">
+<p>Proof points: - Why + k log k (not + k)? Fixed-radius queries append hits in O(1), whereas k-NN maintains the k-th boundary in a Max-Heap at O(log k) per update. - Why does UniformGrid struggle on k-NN? A grid has no fixed r, so it must expand empty 3D cell shells until k points are found, or scan overpacked cells in skewed clusters.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="dynamic-kd-tree" class="slide level2 section-slide">
+<h2>Dynamic KD-Tree</h2>
+<p><span class="eyebrow">Part 3 · Dynamic KD-Tree</span></p>
+<p><code>O(1)</code> uncompacted inserts and deletes with stable external IDs, without mutating split planes or skewing tree balance.</p>
+</section>
+<section id="id-handler-tombstones-and-pending-buffer-defer-rebuilds" class="slide level2">
+<h2>ID Handler, tombstones, and pending buffer defer rebuilds</h2>
+<div class="eyebrow-row">
+<p><span>1. KD-Tree · 2. Max-Heap &amp; k-NN · <span class="crumb-active">3. Dynamic KD-Tree</span> · 4. Benchmarks</span></p>
+</div>
+<div class="rule-strip">
+<p><strong>Why not edit in place?</strong> Deleting internal splits breaks sub-boxes; repeated inserts skew height to <code>O(n)</code>. Buffer inserts in <code>pending[]</code>, tombstone deletes via <code>slot_loc[id]</code>, and compact at threshold.</p>
+<p><span class="rule-cost">O(1) edit · stable IDs</span></p>
+</div>
+<iframe class="widget-frame compact" src="widgets/dynamic_kdtree_trace.html?embed=1&amp;bg=alabaster" title="Interactive DynamicKdTree ID Handler, Tombstones &amp; Pending Buffer Stepper" loading="lazy">
+</iframe>
+<div class="slide-note">
+<p>Demo caps: <code>pending = 3</code>, <code>tombstones = 2</code>. Production compacts at <code>pending ≥ max(⌊√live⌋, 64)</code> or <code>tombstones ≥ max(25%·tree_len, 64)</code>.</p>
+</div>
+<aside class="notes">
+<p>Three core design choices: 1. slot_loc[id] gives O(1) direct jump for remove(id): either flip tree_alive[li] = false, or O(1) swap_remove in pending[] and fix the moved tail’s slot_loc. 2. LIFO free stack recycles external IDs so points[] stays bounded, while alive=false prevents collisions with dead tree entries. 3. Step 6 rebuild() packs live points into a fresh balanced KD-Tree while callers’ external IDs [0, 2, 4] stay unchanged.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="spreading-the-rebuild-cost-dynamickdtree-amortized-bounds" class="slide level2">
+<h2>Spreading the rebuild cost: DynamicKdTree amortized bounds</h2>
+<div class="eyebrow-row">
+<p><span>1. KD-Tree · 2. Max-Heap &amp; k-NN · <span class="crumb-active">3. Dynamic KD-Tree</span> · 4. Benchmarks</span></p>
+</div>
+<div class="proof-grid">
+<div class="proof-block">
+<p><span class="proof-title">1. insert(p) <span class="proof-bound">O(1) now · O(√n log n) amort.</span></span></p>
+<p>Pop a recycled ID and append to <code>pending[]</code> (<strong><code>O(1)</code></strong>). Queries scan <code>pending[]</code> linearly, so we compact every <code>√n</code> inserts: <code>(n log n) / √n</code> = <strong><code>O(√n log n)</code></strong> amortized.</p>
+</div>
+<div class="proof-block ochre">
+<p><span class="proof-title">2. remove(id) <span class="proof-bound">O(1) now · O(log n) amort.</span></span></p>
+<p><code>slot_loc[id]</code> jumps straight to the slot: flip one dead flag in the tree, or <code>swap_remove</code> in <code>pending[]</code> (<strong><code>O(1)</code></strong>). Dead flags rarely hurt queries, so we compact at <code>25%</code> (<code>n/4</code>) tombstones: <code>(n log n) / (n/4)</code> = <strong><code>O(log n)</code></strong> amortized.</p>
+</div>
+<div class="proof-block">
+<p><span class="proof-title">3. radius_query <span class="proof-bound">KdTree + O(√n)</span></span></p>
+<p>Run the static KD-Tree query (skipping dead flags in place, zero extra allocation), then scan the short <code>pending[]</code> buffer (<code>≤ √n</code> points).</p>
+</div>
+<div class="proof-block warn">
+<p><span class="proof-title">4. rebuild() &amp; space <span class="proof-bound">O(n log n) · O(n) space</span></span></p>
+<p>Compaction packs all live points into a fresh balanced KD-Tree in <code>O(n log n)</code> while external IDs stay unchanged. Every backing array scales as <strong><code>O(n)</code></strong>.</p>
+</div>
+</div>
+<aside class="notes">
+<p>Amortized asymmetry: - Why is insert O(√n log n) amortized while delete is O(log n) amortized? pending[] is scanned on EVERY query, so it is capped at √n (more frequent rebuilds). Tombstones only affect hits inside the query region, so 25% (= 0.25n) are tolerated before rebuilding: (n log n) / (0.25n) = O(log n).</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="on-exact-k-nn-kd-tree-runs-569-faster-than-uniformgrid" class="slide level2 tight-kpi-chart">
+<h2>On exact k-NN, KD-Tree runs 5×–69× faster than UniformGrid</h2>
+<div class="eyebrow-row">
+<p><span>1. KD-Tree · 2. Max-Heap &amp; k-NN · 3. Dynamic KD-Tree · <span class="crumb-active">4. Benchmarks</span></span></p>
+</div>
+<div class="kpi-strip">
+<div class="kpi fragment">
+<p><span class="kpi-value">69× faster</span> <span class="kpi-label"><code>extreme</code> dense, <code>k = 1</code> (<code>0.23 vs 15.90 µs</code>)</span></p>
+</div>
+<div class="kpi fragment">
+<p><span class="kpi-value">182× fewer <code>dist²</code></span> <span class="kpi-label"><code>58 vs 10,552</code> checks (<code>n = 100k</code>, <code>k = 1</code>)</span></p>
+</div>
+<div class="kpi fragment">
+<p><span class="kpi-value">4.7× faster</span> <span class="kpi-label">Real <code>4V5D</code> sparse (<code>3.10 vs 14.70 µs</code> · <code>1.9×</code> less RAM)</span></p>
+</div>
+</div>
+<table class="caption-top">
+<colgroup>
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 15%">
+<col style="width: 15%">
+<col style="width: 15%">
+<col style="width: 15%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Dataset (<code>cell = 4 Å</code>, <code>--release</code>)</th>
+<th style="text-align: right;"><code>n</code></th>
+<th style="text-align: right;"><code>k</code></th>
+<th style="text-align: center;"><code>KdTree</code> med / p95</th>
+<th style="text-align: center;">Grid med / p95</th>
+<th style="text-align: center;"><code>dist²</code> (KD / UG)</th>
+<th style="text-align: center;">RAM (KD / UG)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>extreme</code> (dense cluster)</td>
+<td style="text-align: right;">100k</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: center;"><strong>0.23</strong> / 0.63 µs</td>
+<td style="text-align: center;">15.90 / 39.25 µs</td>
+<td style="text-align: center;"><strong>58</strong> / 10,552</td>
+<td style="text-align: center;">583 / 452 KiB</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>extreme</code> (dense cluster)</td>
+<td style="text-align: right;">100k</td>
+<td style="text-align: right;">32</td>
+<td style="text-align: center;"><strong>2.36</strong> / 3.44 µs</td>
+<td style="text-align: center;">24.10 / 75.20 µs</td>
+<td style="text-align: center;"><strong>421</strong> / 14,425</td>
+<td style="text-align: center;">583 / 452 KiB</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>multi-density</code> (sparse void)</td>
+<td style="text-align: right;">100k</td>
+<td style="text-align: right;">32</td>
+<td style="text-align: center;"><strong>2.20</strong> / 3.86 µs</td>
+<td style="text-align: center;">24.80 / 35.40 µs</td>
+<td style="text-align: center;">324 / 53 <em>(3,339 empty cells)</em></td>
+<td style="text-align: center;"><strong>583</strong> / 2,542 KiB</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>4V5D</code> (real 3D, sparse void)</td>
+<td style="text-align: right;">296k</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: center;"><strong>3.10</strong> / 34.75 µs</td>
+<td style="text-align: center;">14.70 / 265.20 µs</td>
+<td style="text-align: center;">2,126 / 31 <em>(empty shells)</em></td>
+<td style="text-align: center;"><strong>1,924</strong> / 3,619 KiB</td>
+</tr>
+</tbody>
+</table>
+<div class="slide-note">
+<p>Source: <code>results/knn_compare.csv</code> (<code>--release</code>, <code>matches_brute = true</code> on every row). On <code>multi-density</code> and <code>4V5D</code> sparse queries, <code>UniformGrid</code> wastes time expanding thousands of empty 3D cell shells; on <code>extreme</code> dense clusters, a single cell size overpacks buckets.</p>
+</div>
+<aside class="notes">
+<p>Point directly at the two failure modes of UniformGrid on exact k-NN: 1. Overpacked dense clusters (<code>extreme</code>): 90% of points pile into a few cells -&gt; UniformGrid checks 10,552 distances vs 58 for KdTree (69× slower). 2. Sparse voids (<code>4V5D</code> ribosome, <code>multi-density</code>): UniformGrid expands thousands of empty cell shells -&gt; 4.7× slower median, 7.6× worse p95, and 1.9× more memory (3.6 vs 1.9 MiB) for empty cell offsets.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="when-to-choose-kd-tree-vs.-uniformgrid-vs.-dynamickdtree" class="slide level2 guide-slide">
+<h2>When to choose KD-Tree vs.&nbsp;UniformGrid vs.&nbsp;DynamicKdTree</h2>
+<div class="eyebrow-row">
+<p><span>1. KD-Tree · 2. Max-Heap &amp; k-NN · 3. Dynamic KD-Tree · <span class="crumb-active">4. Benchmarks</span></span></p>
+</div>
+<table class="caption-top">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Workload</th>
+<th style="text-align: left;">Winner</th>
+<th style="text-align: left;">Quantitative reason (<code>--release</code> verified)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><strong>Exact <em>k</em>-NN</strong> (skewed density or sparse voids)</td>
+<td style="text-align: left;"><strong><code>KdTree</code></strong> (<code>LongestSpread</code>)</td>
+<td style="text-align: left;"><strong>10×–69×</strong> faster on <code>extreme</code>, <strong>4.7×</strong> faster + <strong>1.9×</strong> less RAM on <code>4V5D</code> sparse</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Elongated / skewed shapes or large variable <code>r</code></strong></td>
+<td style="text-align: left;"><strong><code>KdTree</code></strong> (<code>LongestSpread</code>)</td>
+<td style="text-align: left;"><strong>3.3×</strong> fewer checks on <code>needle</code>; handles <code>r = 20 Å</code> without rebuilding (<code>30.5 vs 40.9 µs</code> vs tuned grid)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>Mostly static 3D cloud + occasional edits</strong></td>
+<td style="text-align: left;"><strong><code>DynamicKdTree</code></strong></td>
+<td style="text-align: left;"><code>O(1)</code> uncompacted insert/delete; <code>10/10/80</code> at <code>n₀ = 100k</code>: <strong>3 rebuilds</strong>, <strong>5.1 µs</strong>/op amortized</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Static uniform-density cloud, fixed <code>r = 4–12 Å</code></strong></td>
+<td style="text-align: left;"><strong><code>UniformGrid</code></strong></td>
+<td style="text-align: left;">Bounded local density keeps cube population flat; <code>O(1)</code> CSR lookup wins fixed-radius queries</td>
+</tr>
+</tbody>
+</table>
+<div class="guide-note">
+<p>Neither index wins everywhere: <code>UniformGrid</code> builds faster (<code>1.8</code> vs <code>8.1 ms</code> at <code>n = 100k</code>) and wins fixed-radius uniform clouds (<code>4–12 Å</code>); <code>KdTree</code> wins exact <em>k</em>-NN, skewed geometry, large radii, and sparse bounding boxes.</p>
+</div>
+<aside class="notes">
+<p>Summary of trade-offs: - Fixed-radius globular proteins -&gt; UniformGrid. - Exact k-NN, skewed/elongated geometry, large variable radius, or memory-tight large boxes -&gt; KdTree. - In-place local edits (fragment placement / side-chain swaps) -&gt; DynamicKdTree.</p>
+<style type="text/css">
+        span.MJX_Assistive_MathML {
+          position:absolute!important;
+          clip: rect(1px, 1px, 1px, 1px);
+          padding: 1px 0 0 0!important;
+          border: 0!important;
+          height: 1px!important;
+          width: 1px!important;
+          overflow: hidden!important;
+          display:block!important;
+      }</style></aside>
+</section>
+<section id="backup-slides" class="slide level2 section-slide" data-visibility="uncounted">
+<h2>Backup slides</h2>
+<p>Complete complexity matrix and radius-sweep wins.</p>
+</section>
+<section id="full-complexity-matrix-trees-max-heap-k-nn" class="slide level2 backup-slide" data-visibility="uncounted">
+<h2>Full complexity matrix (trees &amp; Max-Heap k-NN)</h2>
+<table class="caption-top">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Structure / Routine</th>
+<th style="text-align: left;">Build</th>
+<th style="text-align: left;">Query <em>(Avg / Worst)</em></th>
+<th style="text-align: left;">Update <em>(Uncomp. / Amort.)</em></th>
+<th style="text-align: left;">Extra space</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>Quickselect</code> (<code>introselect</code>)</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;"><code>O(n)</code> exp. / <code>O(n)</code> worst</td>
+<td style="text-align: left;">—</td>
+<td style="text-align: left;"><code>O(1)</code> in-place</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>KdTree</code> (flat arena, <code>B = 16</code>)</td>
+<td style="text-align: left;"><code>O(n log n)</code></td>
+<td style="text-align: left;">Radius: <code>O(log n + k)</code> / <code>O(n<sup>2/3</sup> + k)</code> / <code>O(n)</code></td>
+<td style="text-align: left;">Rebuild <code>O(n log n)</code></td>
+<td style="text-align: left;"><code>O(n)</code> (<code>4n + 24|nodes|</code> bytes)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>KdTree</code> + Bounded Max-Heap</td>
+<td style="text-align: left;"><code>O(n log n)</code></td>
+<td style="text-align: left;"><em>k</em>-NN: <code>O(log n + k log k)</code> / <code>O(n log k)</code></td>
+<td style="text-align: left;">Rebuild <code>O(n log n)</code></td>
+<td style="text-align: left;"><code>O(k + log n)</code> query</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>DynamicKdTree</code></td>
+<td style="text-align: left;"><code>O(n log n)</code></td>
+<td style="text-align: left;">Radius: <code>KdTree</code> + <code>O(√n)</code> pending scan</td>
+<td style="text-align: left;">Ins <code>O(1)</code> / <code>O(√n log n)</code>; Del <code>O(1)</code> / <code>O(log n)</code></td>
+<td style="text-align: left;"><code>O(n)</code> (<code>37 bytes/pt</code> + tree)</td>
+</tr>
+</tbody>
+</table>
+<div class="slide-note">
+<p>All indices assert exact output parity against <code>BruteForce</code> (<code>matches_brute = true</code>). <code>KdTree::build</code> uses <code>LongestSpread</code> + <code>select_nth_unstable_by</code>; <code>DynamicKdTree</code> compacts when <code>|pending| ≥ max(⌊√live⌋, 64)</code> or <code>tombstones ≥ max(0.25·tree_len, 64)</code>.</p>
+</div>
+</section>
+<section id="radius-sweep-wins-reproducibility" class="slide level2 backup-slide" data-visibility="uncounted">
+<h2>Radius-sweep wins &amp; reproducibility</h2>
+<table class="caption-top" style="width:100%;">
+<colgroup>
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 18%">
+<col style="width: 18%">
+<col style="width: 18%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Dataset (<code>results/radius_sweep.csv</code>, <code>n = 100k</code>)</th>
+<th style="text-align: right;"><code>r</code> (Å)</th>
+<th style="text-align: left;">Compared <code>UniformGrid</code></th>
+<th style="text-align: center;"><code>KdTree</code> med / p95</th>
+<th style="text-align: center;"><code>UniformGrid</code> med / p95</th>
+<th style="text-align: center;"><code>dist²</code> (KD / UG)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><code>extreme</code> (<code>cluster</code>)</td>
+<td style="text-align: right;">2.0</td>
+<td style="text-align: left;"><code>cell = 4.0</code> (fixed)</td>
+<td style="text-align: center;"><strong>62.3</strong> / 101.8 µs</td>
+<td style="text-align: center;">165.4 / 252.2 µs</td>
+<td style="text-align: center;"><strong>15,793</strong> / 47,096</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>extreme</code> (<code>cluster</code>)</td>
+<td style="text-align: right;">4.0</td>
+<td style="text-align: left;"><code>cell = 4.0</code> (<code>r</code>)</td>
+<td style="text-align: center;"><strong>187.2</strong> / 244.9 µs</td>
+<td style="text-align: center;">387.3 / 466.4 µs</td>
+<td style="text-align: center;"><strong>60,655</strong> / 73,800</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><code>clustered</code> (<code>mixed</code>)</td>
+<td style="text-align: right;">20.0</td>
+<td style="text-align: left;"><code>cell = 20.0</code> (<code>r</code>)</td>
+<td style="text-align: center;"><strong>22.2</strong> / 39.8 µs</td>
+<td style="text-align: center;">25.2 / 54.8 µs</td>
+<td style="text-align: center;"><strong>5,351</strong> / 8,648</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><code>uniform</code> (<code>mixed</code>)</td>
+<td style="text-align: right;">20.0</td>
+<td style="text-align: left;"><code>cell = 20.0</code> (<code>r</code>)</td>
+<td style="text-align: center;"><strong>30.5</strong> / 45.3 µs</td>
+<td style="text-align: center;">40.9 / 61.5 µs</td>
+<td style="text-align: center;"><strong>6,377</strong> / 11,153</td>
+</tr>
+</tbody>
+</table>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="ex">cargo</span> run <span class="at">--release</span> <span class="at">--bin</span> bench <span class="at">--</span> <span class="at">--suite</span> all <span class="at">--out</span> results/</span>
+<span id="cb1-2"><a href="" aria-hidden="true" tabindex="-1"></a><span class="ex">cargo</span> run <span class="at">--release</span> <span class="at">--bin</span> gui   <span class="co"># Live demo: synthetic extreme (N=50k, k-NN) &amp; 4V5D sparse</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="slide-note">
+<p>Hardware: <code>AMD Ryzen AI 7 H 450</code>, <code>rustc 1.100.1</code>, <code>--release</code>, seed <code>0x5eed2026be7c0001</code>. Every row asserts <code>matches_brute = true</code>.</p>
+</div>
+
+</section>
+    </div>
+  <div class="quarto-auto-generated-content" style="display: none;">
+<div class="footer footer-default">
+
+</div>
+</div></div>
+
+  <script>window.backupDefine = window.define; window.define = undefined;</script>
+  <script src="presentation_files/libs/revealjs/dist/reveal.js"></script>
+  <!-- reveal.js plugins -->
+  <script src="presentation_files/libs/revealjs/plugin/quarto-line-highlight/line-highlight.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/pdf-export/pdfexport.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/reveal-menu/menu.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/reveal-menu/quarto-menu.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/quarto-support/support.js"></script>
+  
+
+  <script src="presentation_files/libs/revealjs/plugin/notes/notes.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/search/search.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/zoom/zoom.js"></script>
+  <script src="presentation_files/libs/revealjs/plugin/math/math.js"></script>
+  <script>window.define = window.backupDefine; window.backupDefine = undefined;</script>
+
+  <script>
+
+      // Full list of configuration options available at:
+      // https://revealjs.com/config/
+      Reveal.initialize({
+'controlsAuto': true,
+'previewLinksAuto': false,
+'pdfSeparateFragments': false,
+'autoAnimateEasing': "ease",
+'autoAnimateDuration': 1,
+'autoAnimateUnmatched': true,
+'jumpToSlide': true,
+'menu': {"side":"left","useTextContentForMissingTitles":true,"markers":false,"loadIcons":false,"custom":[{"title":"Tools","icon":"\u003ci class=\"fas fa-gear\">\u003c/i>","content":"\u003cul class=\"slide-menu-items\">\n\u003cli class=\"slide-tool-item active\" data-item=\"0\">\u003ca href=\"#\" onclick=\"RevealMenuToolHandlers.fullscreen(event)\">\u003ckbd>f\u003c/kbd> Fullscreen\u003c/a>\u003c/li>\n\u003cli class=\"slide-tool-item\" data-item=\"1\">\u003ca href=\"#\" onclick=\"RevealMenuToolHandlers.speakerMode(event)\">\u003ckbd>s\u003c/kbd> Speaker View\u003c/a>\u003c/li>\n\u003cli class=\"slide-tool-item\" data-item=\"2\">\u003ca href=\"#\" onclick=\"RevealMenuToolHandlers.overview(event)\">\u003ckbd>o\u003c/kbd> Slide Overview\u003c/a>\u003c/li>\n\u003cli class=\"slide-tool-item\" data-item=\"3\">\u003ca href=\"#\" onclick=\"RevealMenuToolHandlers.togglePdfExport(event)\">\u003ckbd>e\u003c/kbd> PDF Export Mode\u003c/a>\u003c/li>\n\u003cli class=\"slide-tool-item\" data-item=\"4\">\u003ca href=\"#\" onclick=\"RevealMenuToolHandlers.toggleScrollView(event)\">\u003ckbd>r\u003c/kbd> Scroll View Mode\u003c/a>\u003c/li>\n\u003cli class=\"slide-tool-item\" data-item=\"5\">\u003ca href=\"#\" onclick=\"RevealMenuToolHandlers.keyboardHelp(event)\">\u003ckbd>?\u003c/kbd> Keyboard Help\u003c/a>\u003c/li>\n\u003c/ul>"}],"openButton":true,"openButtonLabel":"Slide menu"},
+'smaller': false,
+ 
+        // Display controls in the bottom right corner
+        controls: false,
+
+        // Help the user learn the controls by providing hints, for example by
+        // bouncing the down arrow when they first encounter a vertical slide
+        controlsTutorial: false,
+
+        // Determines where controls appear, "edges" or "bottom-right"
+        controlsLayout: 'edges',
+
+        // Visibility rule for backwards navigation arrows; "faded", "hidden"
+        // or "visible"
+        controlsBackArrows: 'faded',
+
+        // Display a presentation progress bar
+        progress: true,
+
+        // Display the page number of the current slide
+        slideNumber: 'c/t',
+
+        // 'all', 'print', or 'speaker'
+        showSlideNumber: 'all',
+
+        // Add the current slide number to the URL hash so that reloading the
+        // page/copying the URL will return you to the same slide
+        hash: true,
+
+        // Start with 1 for the hash rather than 0
+        hashOneBasedIndex: false,
+
+        // Flags if we should monitor the hash and change slides accordingly
+        respondToHashChanges: true,
+
+        // Push each slide change to the browser history
+        history: true,
+
+        // Enable keyboard shortcuts for navigation
+        keyboard: true,
+
+        // Enable the slide overview mode
+        overview: true,
+
+        // Disables the default reveal.js slide layout (scaling and centering)
+        // so that you can use custom CSS layout
+        disableLayout: false,
+
+        // Vertical centering of slides
+        center: false,
+
+        // Enables touch navigation on devices with touch input
+        touch: true,
+
+        // Loop the presentation
+        loop: false,
+
+        // Change the presentation direction to be RTL
+        rtl: false,
+
+        // see https://revealjs.com/vertical-slides/#navigation-mode
+        navigationMode: 'linear',
+
+        // Randomizes the order of slides each time the presentation loads
+        shuffle: false,
+
+        // Turns fragments on and off globally
+        fragments: true,
+
+        // Flags whether to include the current fragment in the URL,
+        // so that reloading brings you to the same fragment position
+        fragmentInURL: false,
+
+        // Flags if the presentation is running in an embedded mode,
+        // i.e. contained within a limited portion of the screen
+        embedded: false,
+
+        // Flags if we should show a help overlay when the questionmark
+        // key is pressed
+        help: true,
+
+        // Flags if it should be possible to pause the presentation (blackout)
+        pause: true,
+
+        // Flags if speaker notes should be visible to all viewers
+        showNotes: false,
+
+        // Global override for autoplaying embedded media (null/true/false)
+        autoPlayMedia: null,
+
+        // Global override for preloading lazy-loaded iframes (null/true/false)
+        preloadIframes: null,
+
+        // Number of milliseconds between automatically proceeding to the
+        // next slide, disabled when set to 0, this value can be overwritten
+        // by using a data-autoslide attribute on your slides
+        autoSlide: 0,
+
+        // Stop auto-sliding after user input
+        autoSlideStoppable: true,
+
+        // Use this method for navigation when auto-sliding
+        autoSlideMethod: null,
+
+        // Specify the average time in seconds that you think you will spend
+        // presenting each slide. This is used to show a pacing timer in the
+        // speaker view
+        defaultTiming: null,
+
+        // Enable slide navigation via mouse wheel
+        mouseWheel: false,
+
+        // The display mode that will be used to show slides
+        display: 'block',
+
+        // Hide cursor if inactive
+        hideInactiveCursor: true,
+
+        // Time before the cursor is hidden (in ms)
+        hideCursorTime: 5000,
+
+        // Opens links in an iframe preview overlay
+        previewLinks: false,
+
+        // Transition style (none/fade/slide/convex/concave/zoom)
+        transition: 'fade',
+
+        // Transition speed (default/fast/slow)
+        transitionSpeed: 'fast',
+
+        // Transition style for full page slide backgrounds
+        // (none/fade/slide/convex/concave/zoom)
+        backgroundTransition: 'none',
+
+        // Number of slides away from the current that are visible
+        viewDistance: 3,
+
+        // Number of slides away from the current that are visible on mobile
+        // devices. It is advisable to set this to a lower number than
+        // viewDistance in order to save resources.
+        mobileViewDistance: 2,
+
+        // The "normal" size of the presentation, aspect ratio will be preserved
+        // when the presentation is scaled to fit different resolutions. Can be
+        // specified using percentage units.
+        width: 1600,
+
+        height: 900,
+
+        // Factor of the display size that should remain empty around the content
+        margin: 6.0e-2,
+
+        math: {
+          mathjax: 'https://cdn.jsdelivr.net/npm/mathjax@2.7.9/MathJax.js',
+          config: 'TeX-AMS_HTML-full',
+          tex2jax: {
+            inlineMath: [['\\(','\\)']],
+            displayMath: [['\\[','\\]']],
+            balanceBraces: true,
+            processEscapes: false,
+            processRefs: true,
+            processEnvironments: true,
+            preview: 'TeX',
+            skipTags: ['script','noscript','style','textarea','pre','code'],
+            ignoreClass: 'tex2jax_ignore',
+            processClass: 'tex2jax_process'
+          },
+        },
+
+        // reveal.js plugins
+        plugins: [QuartoLineHighlight, PdfExport, RevealMenu, QuartoSupport,
+
+          RevealMath,
+          RevealNotes,
+          RevealSearch,
+          RevealZoom
+        ]
+      });
+    </script>
+    <script id="quarto-html-after-body" type="application/javascript">
+      window.document.addEventListener("DOMContentLoaded", function (event) {
+        const tabsets =  window.document.querySelectorAll(".panel-tabset-tabby")
+        tabsets.forEach(function(tabset) {
+          const tabby = new Tabby('#' + tabset.id);
+        });
+        const isCodeAnnotation = (el) => {
+          for (const clz of el.classList) {
+            if (clz.startsWith('code-annotation-')) {                     
+              return true;
+            }
+          }
+          return false;
+        }
+        const onCopySuccess = function(e) {
+          // button target
+          const button = e.trigger;
+          // don't keep focus
+          button.blur();
+          // flash "checked"
+          button.classList.add('code-copy-button-checked');
+          var currentTitle = button.getAttribute("title");
+          button.setAttribute("title", "Copied!");
+          let tooltip;
+          if (window.bootstrap) {
+            button.setAttribute("data-bs-toggle", "tooltip");
+            button.setAttribute("data-bs-placement", "left");
+            button.setAttribute("data-bs-title", "Copied!");
+            tooltip = new bootstrap.Tooltip(button, 
+              { trigger: "manual", 
+                customClass: "code-copy-button-tooltip",
+                offset: [0, -8]});
+            tooltip.show();    
+          }
+          setTimeout(function() {
+            if (tooltip) {
+              tooltip.hide();
+              button.removeAttribute("data-bs-title");
+              button.removeAttribute("data-bs-toggle");
+              button.removeAttribute("data-bs-placement");
+            }
+            button.setAttribute("title", currentTitle);
+            button.classList.remove('code-copy-button-checked');
+          }, 1000);
+          // clear code selection
+          e.clearSelection();
+        }
+        const getTextToCopy = function(trigger) {
+          const outerScaffold = trigger.parentElement.cloneNode(true);
+          const codeEl = outerScaffold.querySelector('code');
+          for (const childEl of codeEl.children) {
+            if (isCodeAnnotation(childEl)) {
+              childEl.remove();
+            }
+          }
+          return codeEl.innerText;
+        }
+        const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+          text: getTextToCopy
+        });
+        clipboard.on('success', onCopySuccess);
+        if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+          const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+            text: getTextToCopy,
+            container: window.document.getElementById('quarto-embedded-source-code-modal')
+          });
+          clipboardModal.on('success', onCopySuccess);
+        }
+          var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+          var mailtoRegex = new RegExp(/^mailto:/);
+            var filterRegex = new RegExp('/' + window.location.host + '/');
+          var isInternal = (href) => {
+              return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+          }
+          // Inspect non-navigation links and adorn them if external
+          window.quartoDecorateExternalLinks = function (root) {
+         var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+          for (var i=0; i<links.length; i++) {
+            const link = links[i];
+            if (!isInternal(link.href)) {
+              // undo the damage that might have been done by quarto-nav.js in the case of
+              // links that we want to consider external
+              if (link.dataset.originalHref !== undefined) {
+                link.href = link.dataset.originalHref;
+              }
+              if (!link.classList.contains('no-external-icon')) {
+              }
+            }
+          }
+          };
+          window.quartoDecorateExternalLinks(window.document);
+        // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+        // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+        const hideOnEscAndFocusOut = {
+          name: 'hideOnEscAndFocusOut',
+          defaultValue: true,
+          fn(instance) {
+            const dismiss = () => {
+              // A show scheduled by the trigger delay would otherwise reopen it
+              instance.clearDelayTimeouts();
+              instance.hide();
+            };
+            const onKeyDown = (event) => {
+              if (event.key !== 'Escape') {
+                return;
+              }
+              // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+              // except an open reveal.js slide menu, which Esc should close too.
+              // The menu handles keys only when its keyboard option is on.
+              const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+                window.Reveal.getConfig().menu?.keyboard !== false;
+              if (!menuHandlesEsc) {
+                event.stopPropagation();
+              }
+              if (instance.popper.contains(window.document.activeElement)) {
+                // Disabled while refocusing so the focus trigger does not reopen it
+                instance.disable();
+                instance.reference.focus();
+                instance.enable();
+              }
+              dismiss();
+            };
+            const onFocusOut = (event) => {
+              const target = event.relatedTarget;
+              if (target && !instance.reference.contains(target) &&
+                  !instance.popper.contains(target)) {
+                dismiss();
+              }
+            };
+            // On the trigger too: a click trigger (code-annotations: select) has no
+            // blur handling. Attached for the instance's lifetime so leaving the
+            // trigger also cancels a show still pending on the trigger delay.
+            instance.reference.addEventListener('focusout', onFocusOut);
+            return {
+              onShow() {
+                window.document.addEventListener('keydown', onKeyDown, true);
+                instance.popper.addEventListener('focusout', onFocusOut);
+              },
+              onHide() {
+                window.document.removeEventListener('keydown', onKeyDown, true);
+                instance.popper.removeEventListener('focusout', onFocusOut);
+              },
+              onDestroy() {
+                instance.reference.removeEventListener('focusout', onFocusOut);
+              },
+            };
+          },
+        };
+        function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+          const config = {
+            allowHTML: true,
+            maxWidth: 500,
+            delay: 100,
+            arrow: false,
+            appendTo: function(el) {
+                return el.closest('section.slide') || el.parentElement;
+            },
+            interactive: true,
+            interactiveBorder: 10,
+            theme: 'light-border',
+            placement: 'bottom-start',
+            plugins: [hideOnEscAndFocusOut],
+          };
+          if (contentFn) {
+            config.content = contentFn;
+          }
+          if (onTriggerFn) {
+            config.onTrigger = onTriggerFn;
+          }
+          if (onUntriggerFn) {
+            config.onUntrigger = onUntriggerFn;
+          }
+            config['offset'] = [0,0];
+            config['maxWidth'] = 700;
+          window.tippy(el, config); 
+        }
+        const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+        for (var i=0; i<noterefs.length; i++) {
+          const ref = noterefs[i];
+          tippyHover(ref, function() {
+            // use id or data attribute instead here
+            let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+            try { href = new URL(href).hash; } catch {}
+            const id = href.replace(/^#\/?/, "");
+            const note = window.document.getElementById(id);
+            if (note) {
+              return note.innerHTML;
+            } else {
+              return "";
+            }
+          });
+        }
+        const findCites = (el) => {
+          const parentEl = el.parentElement;
+          if (parentEl) {
+            const cites = parentEl.dataset.cites;
+            if (cites) {
+              return {
+                el,
+                cites: cites.split(' ')
+              };
+            } else {
+              return findCites(el.parentElement)
+            }
+          } else {
+            return undefined;
+          }
+        };
+        var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+        for (var i=0; i<bibliorefs.length; i++) {
+          const ref = bibliorefs[i];
+          const citeInfo = findCites(ref);
+          if (citeInfo) {
+            tippyHover(citeInfo.el, function() {
+              var popup = window.document.createElement('div');
+              citeInfo.cites.forEach(function(cite) {
+                var citeDiv = window.document.createElement('div');
+                citeDiv.classList.add('hanging-indent');
+                citeDiv.classList.add('csl-entry');
+                var biblioDiv = window.document.getElementById('ref-' + cite);
+                if (biblioDiv) {
+                  citeDiv.innerHTML = biblioDiv.innerHTML;
+                }
+                popup.appendChild(citeDiv);
+              });
+              return popup.innerHTML;
+            });
+          }
+        }
+      });
+      </script>
+    
+
+</body></html>

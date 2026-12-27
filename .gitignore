@@ -87,7 +87,5 @@ data/synthetic/
 /target
 results/
 
-# Quarto build outputs and cache
+# Quarto cache
 .quarto/
-presentation/presentation.html
-presentation/presentation_files/
