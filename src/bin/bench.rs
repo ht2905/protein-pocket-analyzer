@@ -1,7 +1,7 @@
 //! Report benchmark runner: writes one CSV per suite plus meta.txt.
 //!
-//! cargo run --release --bin bench -- [--suite all|scaling|real|grid|kdtree|radius|dynamic|knn|contact]
-//!                                    [--out DIR] [--quick] [--n N]
+//! cargo run --release --bin bench -- [--suite all|scaling|real|grid|kdtree|radius|dynamic|knn|
+//!                                     knn_compare|contact] [--out DIR] [--quick] [--n N]
 //!
 //! Defaults: --suite all --out results/. Every query of every index is checked
 //! against BruteForce; a mismatch aborts the run. See README.md for the columns.
@@ -13,14 +13,14 @@ use std::process::Command;
 use std::time::Instant;
 
 use protein_pocket_analyzer::report::{
-    Config, SEED, suite_contact, suite_dynamic, suite_grid, suite_kdtree, suite_knn, suite_radius,
-    suite_real, suite_scaling,
+    Config, SEED, suite_contact, suite_dynamic, suite_grid, suite_kdtree, suite_knn,
+    suite_knn_compare, suite_radius, suite_real, suite_scaling,
 };
 
 type Suite = fn(Config) -> String;
 
 /// (CLI name, output file, runner), in run order.
-const SUITES: [(&str, &str, Suite); 8] = [
+const SUITES: [(&str, &str, Suite); 9] = [
     ("scaling", "scaling.csv", suite_scaling),
     ("real", "real.csv", suite_real),
     ("grid", "grid_sweep.csv", suite_grid),
@@ -28,12 +28,13 @@ const SUITES: [(&str, &str, Suite); 8] = [
     ("radius", "radius_sweep.csv", suite_radius),
     ("dynamic", "dynamic.csv", suite_dynamic),
     ("knn", "knn.csv", suite_knn),
+    ("knn_compare", "knn_compare.csv", suite_knn_compare),
     ("contact", "contact_graph.csv", suite_contact),
 ];
 
 fn usage(code: i32) -> ! {
     eprintln!(
-        "usage: bench [--suite all|scaling|real|grid|kdtree|radius|dynamic|knn|contact] \
+        "usage: bench [--suite all|scaling|real|grid|kdtree|radius|dynamic|knn|knn_compare|contact] \
          [--out DIR] [--quick] [--n N (radius suite only)]"
     );
     std::process::exit(code);

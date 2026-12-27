@@ -21,7 +21,7 @@ cargo run --release --bin bench -- --suite all --quick --out results/   # short 
 
 ## Layout
 
-- `src/`: `SpatialIndex`, `DynamicIndex`, and `QueryStats` (`index.rs`), `Point3` (`point.rs`), the four indices (`brute.rs`, `grid.rs`, `kdtree.rs`, `dynamic_kdtree.rs`), streaming PDB and mmCIF parsers (`pdb.rs`), DSU contact-graph construction (`contact_graph.rs`), search-trace recording (`trace.rs`), seeded synthetic point generators for the `uniform`, `clustered`, `needle`, and `extreme` distributions (`datagen.rs`), and the benchmark suites (`report.rs`).
+- `src/`: `SpatialIndex`, `DynamicIndex`, and `QueryStats` (`index.rs`), `Point3` (`point.rs`), the four indices (`brute.rs`, `grid.rs`, `kdtree.rs`, `dynamic_kdtree.rs`), streaming PDB and mmCIF parsers (`pdb.rs`), DSU contact-graph construction (`contact_graph.rs`), search-trace recording (`trace.rs`), seeded synthetic point generators for the `uniform`, `clustered`, `needle`, `extreme`, and `multi-density` distributions (`datagen.rs`), and the benchmark suites (`report.rs`).
 - `src/bin/`: `bench.rs` and `gui/` (`main.rs`, `panels.rs`, `canvas.rs`, `engine.rs`, `view.rs`). The `gui` binary sits behind the default-on `gui` Cargo feature so headless builds can pass `--no-default-features`.
 - `tests/`: oracle equivalence and boundary checks (`equivalence.rs`), dynamic index contract tests (`dynamic.rs`), contact-graph tests (`contact_graph.rs`), trace invariants (`trace.rs`), real-structure parsing (`pdb_real.rs`), and `bench` CLI smoke tests (`bench_cli.rs`).
 - `scripts/`: `download_pdb_ladder.sh` fetches RCSB structures (`1HSG.pdb`, `4HHB.pdb`, `1C1G.pdb`, `1AON.pdb`, `4V5D.cif.gz`; set `INCLUDE_EXTREME=1` for `3J3Q.cif.gz`) into `data/raw/`. `open_pymol_demo.sh` opens the PyMOL scenes in `demo_pymol.pml` (`PYMOL_ENV`, default `sbvs`).
@@ -29,11 +29,13 @@ cargo run --release --bin bench -- --suite all --quick --out results/   # short 
 
 ## Benchmark suites
 
-`bench --suite` accepts `all`, `scaling`, `real`, `grid`, `kdtree`, `radius`, `dynamic`, `knn`, or `contact`. Each suite writes one CSV to `--out` (default `results/`), along with `meta.txt` recording the CPU model, logical core count, OS/architecture, `rustc` version, git commit, build profile, seed, and per-suite runtime.
+`bench --suite` accepts `all`, `scaling`, `real`, `grid`, `kdtree`, `radius`, `dynamic`, `knn`, `knn_compare`, or `contact`. Each suite writes one CSV to `--out` (default `results/`), along with `meta.txt` recording the CPU model, logical core count, OS/architecture, `rustc` version, git commit, build profile, seed, and per-suite runtime.
 
 Running a single suite into a directory that already has a `meta.txt` keeps its existing fields and only updates `suite_<name>_s` and `suite_<name>_run` (commit, `rustc`, profile, and flags of that run). The other fields, including `total_s`, still describe the last `--suite all` run.
 
 Synthetic inputs and operation sequences use a fixed seed (`report::SEED`), so datasets and work counters repeat identically across runs and only timings vary. Every query checks its output against `BruteForce`; any mismatch aborts the run before the CSV is written, so completed files have `matches_brute` set to `true` on every row. Missing files in `data/raw/` are skipped with a warning.
+
+The CSVs and `meta.txt` in `results/` are tracked in git, although `.gitignore` lists the directory, so changes to them show up in `git status`. Add a new result file with `git add -f`.
 
 ### Static radius suites (`scaling.csv`, `real.csv`, `grid_sweep.csv`, `kdtree_sweep.csv`)
 
@@ -85,6 +87,24 @@ Columns: `dataset,distribution,n0,ops,mix,radius,index,params,total_ms,amortized
 Columns: `dataset,distribution,n,k,index,params,build_ms,query_us_median,query_us_p95,dist_sq_calls,nodes_visited,memory_bytes,matches_brute`
 
 Compares `BruteForce::knn_query` against `KdTree::knn_query` on synthetic (`uniform`, `clustered`, `needle` at `n = 1e5`) and real proteins (`1HSG`, `4HHB`, `1AON`, `4V5D`) across `k = 1, 8, 16, 32` (`--quick` runs `uniform` at `n = 2,000` and `1HSG` at `k = 1, 8`). Every query result is checked for exact index-order parity against `BruteForce`.
+
+This suite has no grid; see `knn_compare` for the three-way comparison.
+
+### k-NN comparison suite (`knn_compare.csv`)
+
+Columns: `dataset,distribution,query_set,n,k,index,params,build_us,query_us_median,query_us_p95,dist_sq_calls,nodes_visited,memory_bytes,matches_brute`
+
+Compares exact k-NN on `BruteForce`, `UniformGrid`, and `KdTree` for `k = 1, 8, 32, 128` (`--quick`: `n = 2,000`, `1HSG`, `k = 1, 8`). All three return atom ids ordered by ascending `(dist_sq, id)`, so ties are deterministic; every ordered result is checked against `BruteForce`, and a mismatch aborts the suite.
+
+`UniformGrid::knn_query` scans rings of cells around the query's cell and keeps the best `k` atoms in a max-heap. It stops when the lower bound to all later rings exceeds the current k-th distance, or when no ring is left inside the grid.
+
+- `distribution`: `uniform`, `multi-density`, and `extreme` at `n = 1e5`, plus `protein` (`1HSG` and `4V5D`). `multi-density` has five Gaussian blobs with sigma 1, 3, 8, 20, and 40 Å holding 5, 10, 20, 25, and 35% of the points, centered at random in the cube of the `uniform` dataset, and 5% uniform background in the bounding box of the blobs.
+- `query_set`: 200 points each. `dense` is random atoms jittered by up to 1 Å per axis, so regions are queried in proportion to their population. `sparse` is uniform in the bounding box, which is mostly near-empty space for skewed data; for `uniform` data the two sets have the same density.
+- `index` / `params`: `BruteForce` (`-`), `UniformGrid` with a 4 Å cell (`cell=<actual edge>;fixed`), `UniformGrid` with the edge `(8 V / n)^(1/3)` for bounding-box volume `V`, i.e. 8 points per cell on average (`cell=<actual edge>;tuned`), and `KdTree` (`split=LongestSpread;leaf=16`).
+- `build_us`: median of 5 builds, in microseconds (the older suites report `build_ms`). Each index is built once per dataset, so the value repeats across rows.
+- `nodes_visited`: scanned grid cells, including empty ones, or visited tree nodes. The two are not the same unit of work.
+
+Read `query_us_p95` next to the median: on `multi-density` / `dense`, the 4 Å grid is close to `KdTree` at the median, but its slowest queries (p95) take 2 to 5 times as long as those of `KdTree`. Work counts repeat exactly between runs; index ratios within about 10% of 1 can flip, and absolute times shift with the CPU clock.
 
 ### Contact graph suite (`contact_graph.csv`)
 

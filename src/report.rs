@@ -14,8 +14,9 @@ use std::time::Instant;
 use crate::brute::BruteForce;
 use crate::contact_graph::build_contact_graph;
 use crate::datagen::{
-    EXTREME_BALL_RADIUS, Rng, background_queries, cluster_queries, clustered_points,
-    extreme_center, extreme_cluster_points, needle_points, random_queries, uniform_points,
+    EXTREME_BALL_RADIUS, Rng, atom_queries, background_queries, cluster_queries, clustered_points,
+    extreme_center, extreme_cluster_points, multi_density_points, needle_points, random_queries,
+    uniform_points,
 };
 use crate::dynamic_kdtree::{DEFAULT_REBUILD_RATIO, DynamicKdTree};
 use crate::grid::UniformGrid;
@@ -69,7 +70,7 @@ impl Config {
 pub struct Dataset {
     /// `synthetic` or the PDB id.
     pub name: String,
-    /// `uniform`, `clustered`, `needle`, `extreme` or `protein`.
+    /// `uniform`, `clustered`, `needle`, `extreme`, `multi-density` or `protein`.
     pub distribution: String,
     pub points: Vec<Point3>,
     pub queries: Vec<Point3>,
@@ -303,7 +304,7 @@ pub const BRUTE_TIMING_MAX_N: usize = 1_000_000;
 pub const ATOMS_PER_CLUSTER: usize = 1_000;
 
 /// Seeded synthetic dataset; `distribution` is `uniform`, `clustered`,
-/// `needle` or `extreme`.
+/// `needle`, `extreme` or `multi-density`.
 pub fn synthetic(distribution: &str, n: usize, num_queries: usize) -> Dataset {
     let mut rng = Rng::new(SEED ^ name_hash(distribution) ^ (n as u64).rotate_left(32));
     let points = match distribution {
@@ -311,6 +312,7 @@ pub fn synthetic(distribution: &str, n: usize, num_queries: usize) -> Dataset {
         "clustered" => clustered_points(n, (n / ATOMS_PER_CLUSTER).max(1), &mut rng),
         "needle" => needle_points(n, &mut rng),
         "extreme" => extreme_cluster_points(n, &mut rng),
+        "multi-density" => multi_density_points(n, &mut rng),
         other => panic!("unknown distribution {other}"),
     };
     let queries = random_queries(&points, num_queries, &mut rng);
@@ -953,6 +955,58 @@ pub fn suite_dynamic(cfg: Config) -> String {
 pub const KNN_HEADER: &str = "dataset,distribution,n,k,index,params,build_ms,\
 query_us_median,query_us_p95,dist_sq_calls,nodes_visited,memory_bytes,matches_brute";
 
+/// BruteForce k-NN answers for every query (untimed oracle).
+fn knn_oracle(brute: &BruteForce, queries: &[Point3], k: usize) -> Vec<Vec<u32>> {
+    let mut scratch = QueryStats::default();
+    queries
+        .iter()
+        .map(|&q| {
+            let mut out = Vec::new();
+            brute.knn_query(q, k, &mut out, &mut scratch);
+            out
+        })
+        .collect()
+}
+
+/// Verifies, counts and times one k-NN configuration on a built index. Returns
+/// the CSV fields `query_us_median,query_us_p95,dist_sq_calls,nodes_visited`.
+///
+/// Answers are compared as ordered id lists. Both sides are sorted by
+/// `(dist_sq, id)` and an id fixes its distance, so equal lists mean equal
+/// `(dist_sq, id)` sequences. Panics loudly on any mismatch.
+fn knn_query_fields(
+    ds: &Dataset,
+    k: usize,
+    oracle: &[Vec<u32>],
+    index_name: &str,
+    query: impl Fn(Point3, usize, &mut Vec<u32>, &mut QueryStats),
+) -> String {
+    assert_eq!(oracle.len(), ds.queries.len());
+    let nq = ds.queries.len().max(1) as f64;
+    let mut out = Vec::new();
+    let mut stats = QueryStats::default();
+    for (i, &q) in ds.queries.iter().enumerate() {
+        query(q, k, &mut out, &mut stats);
+        if out != oracle[i] {
+            panic!(
+                "k-NN MISMATCH vs BruteForce: dataset={} dist={} index={index_name} \
+                 query #{i} q={q:?} k={k}",
+                ds.name, ds.distribution
+            );
+        }
+    }
+    let mut scratch = QueryStats::default();
+    let (q_med, q_p95) = time_per_query(&ds.queries, |q| {
+        query(q, k, &mut out, &mut scratch);
+        black_box(&out);
+    });
+    format!(
+        "{q_med},{q_p95},{:.2},{:.2}",
+        stats.dist_sq_calls as f64 / nq,
+        stats.nodes_or_cells_visited as f64 / nq,
+    )
+}
+
 fn measure_knn<I, B, Q, F>(
     ds: &Dataset,
     k: usize,
@@ -967,51 +1021,17 @@ where
     Q: Fn(&I, Point3, usize, &mut Vec<u32>, &mut QueryStats),
     F: Fn(&I) -> (usize, String),
 {
-    assert_eq!(oracle.len(), ds.queries.len());
-    let nq = ds.queries.len().max(1) as f64;
-
-    let idx = build(&ds.points);
+    let (idx, build_ms) = timed_build(&ds.points, build);
     let (memory, params) = info(&idx);
     assert!(!params.contains(','), "params must not contain commas");
-    let mut out = Vec::new();
-    let mut stats = QueryStats::default();
-    for (i, &q) in ds.queries.iter().enumerate() {
-        query(&idx, q, k, &mut out, &mut stats);
-        if out != oracle[i] {
-            panic!(
-                "k-NN MISMATCH vs BruteForce: dataset={} index={index_name} query #{i} q={q:?} k={k}",
-                ds.name
-            );
-        }
-    }
-    drop(idx);
-
-    let mut builds = Vec::with_capacity(REPEATS);
-    let mut idx = None;
-    for _ in 0..REPEATS {
-        drop(idx.take());
-        let t = Instant::now();
-        let built = black_box(build(black_box(&ds.points)));
-        builds.push(t.elapsed().as_secs_f64() * 1e3);
-        idx = Some(built);
-    }
-    let idx = idx.expect("REPEATS > 0");
-
-    let mut scratch = QueryStats::default();
-    let (q_med, q_p95) = time_per_query(&ds.queries, |q| {
-        query(&idx, q, k, &mut out, &mut scratch);
-        black_box(&out);
+    let fields = knn_query_fields(ds, k, oracle, index_name, |q, k, out, s| {
+        query(&idx, q, k, out, s)
     });
-
     format!(
-        "{},{},{},{},{index_name},{params},{:.4},{q_med},{q_p95},{:.2},{:.2},{memory},true",
+        "{},{},{},{k},{index_name},{params},{build_ms:.4},{fields},{memory},true",
         ds.name,
         ds.distribution,
         ds.points.len(),
-        k,
-        median(&mut builds),
-        stats.dist_sq_calls as f64 / nq,
-        stats.nodes_or_cells_visited as f64 / nq,
     )
 }
 
@@ -1037,7 +1057,6 @@ pub fn suite_knn(cfg: Config) -> String {
     let mut rows = Vec::new();
     for ds in &datasets {
         let brute = BruteForce::build(&ds.points);
-        let mut scratch = QueryStats::default();
         for &k in ks {
             eprintln!(
                 "[knn] {} {} n={} k={k}",
@@ -1045,15 +1064,7 @@ pub fn suite_knn(cfg: Config) -> String {
                 ds.distribution,
                 ds.points.len()
             );
-            let oracle: Vec<Vec<u32>> = ds
-                .queries
-                .iter()
-                .map(|&q| {
-                    let mut out = Vec::new();
-                    brute.knn_query(q, k, &mut out, &mut scratch);
-                    out
-                })
-                .collect();
+            let oracle = knn_oracle(&brute, &ds.queries, k);
             rows.push(measure_knn(
                 ds,
                 k,
@@ -1075,6 +1086,107 @@ pub fn suite_knn(cfg: Config) -> String {
         }
     }
     to_csv(KNN_HEADER, rows)
+}
+
+/// Header of knn_compare.csv. `query_set` is `dense` or `sparse`, `build_us` is
+/// in microseconds; the other columns are those of knn.csv.
+pub const KNN_COMPARE_HEADER: &str = "dataset,distribution,query_set,n,k,index,params,build_us,\
+query_us_median,query_us_p95,dist_sq_calls,nodes_visited,memory_bytes,matches_brute";
+
+/// Neighbor counts of the k-NN comparison.
+pub const KNN_COMPARE_KS: [usize; 4] = [1, 8, 32, 128];
+/// Default N of its synthetic datasets.
+pub const KNN_COMPARE_N: usize = 100_000;
+/// Mean points per cell of the tuned grid.
+pub const TUNED_OCCUPANCY: f32 = 8.0;
+
+/// knn_compare.csv: exact k-NN on `BruteForce`, `UniformGrid` and `KdTree`.
+///
+/// - Data: uniform (best case of a grid), multi-density and extreme (one cell
+///   size cannot fit all regions), and a small and a large real protein.
+/// - Query sets: `dense` = jittered random atoms, `sparse` = uniform in the
+///   bounding box, which on skewed data is mostly near-empty space.
+/// - The grid runs with a fixed `FIXED_CELL` edge and with an edge tuned to
+///   `TUNED_OCCUPANCY` points per cell on average.
+///
+/// Every index is built once per dataset, so `build_us` repeats across rows.
+pub fn suite_knn_compare(cfg: Config) -> String {
+    let nq = cfg.num_queries();
+    let (n, proteins, ks): (usize, &[(&str, &str)], &[usize]) = if cfg.quick {
+        (2_000, &PROTEINS[..1], &KNN_COMPARE_KS[..2])
+    } else {
+        (KNN_COMPARE_N, &[PROTEINS[0], PROTEINS[3]], &KNN_COMPARE_KS)
+    };
+    let mut datasets: Vec<Dataset> = ["uniform", "multi-density", "extreme"]
+        .iter()
+        .map(|dist| synthetic(dist, n, 0))
+        .collect();
+    datasets.extend(
+        proteins
+            .iter()
+            .filter_map(|&(label, file)| protein(label, file, 0)),
+    );
+
+    let mut rows = Vec::new();
+    for ds in &mut datasets {
+        let tuned_cell = UniformGrid::cell_size_for_occupancy(&ds.points, TUNED_OCCUPANCY);
+        let (brute, brute_ms) = timed_build(&ds.points, BruteForce::build);
+        let (fixed, fixed_ms) =
+            timed_build(&ds.points, |p| UniformGrid::with_cell_size(p, FIXED_CELL));
+        let (tuned, tuned_ms) =
+            timed_build(&ds.points, |p| UniformGrid::with_cell_size(p, tuned_cell));
+        let (tree, tree_ms) = timed_build(&ds.points, KdTree::build);
+        // The actual edge is reported, in case the cell cap enlarged it.
+        let grid_info = |g: &UniformGrid, kind: &str| format!("cell={:.3};{kind}", g.cell_size());
+        let fixed_info = grid_info(&fixed, "fixed");
+        let tuned_info = grid_info(&tuned, "tuned");
+        let tree_info = kd_params(tree.config());
+
+        for set in ["dense", "sparse"] {
+            let seed_name = format!("knn_compare/{}/{}/{set}", ds.name, ds.distribution);
+            let mut rng = Rng::new(SEED ^ name_hash(&seed_name));
+            ds.queries = match set {
+                "dense" => atom_queries(&ds.points, nq, &mut rng),
+                _ => background_queries(&ds.points, nq, &mut rng),
+            };
+            for &k in ks {
+                eprintln!(
+                    "[knn_compare/{set}] {} {} n={} k={k}",
+                    ds.name,
+                    ds.distribution,
+                    ds.points.len()
+                );
+                let oracle = knn_oracle(&brute, &ds.queries, k);
+                let mut row = |index: &str, params: &str, build_ms: f64, memory, fields: String| {
+                    rows.push(format!(
+                        "{},{},{set},{},{k},{index},{params},{:.1},{fields},{memory},true",
+                        ds.name,
+                        ds.distribution,
+                        ds.points.len(),
+                        build_ms * 1e3,
+                    ));
+                };
+                let fields = knn_query_fields(ds, k, &oracle, "BruteForce", |q, k, out, s| {
+                    brute.knn_query(q, k, out, s)
+                });
+                row("BruteForce", "-", brute_ms, 0, fields);
+                for (grid, info, ms) in [
+                    (&fixed, &fixed_info, fixed_ms),
+                    (&tuned, &tuned_info, tuned_ms),
+                ] {
+                    let fields = knn_query_fields(ds, k, &oracle, "UniformGrid", |q, k, out, s| {
+                        grid.knn_query(q, k, out, s)
+                    });
+                    row("UniformGrid", info, ms, grid.memory_bytes(), fields);
+                }
+                let fields = knn_query_fields(ds, k, &oracle, "KdTree", |q, k, out, s| {
+                    tree.knn_query(q, k, out, s)
+                });
+                row("KdTree", &tree_info, tree_ms, tree.memory_bytes(), fields);
+            }
+        }
+    }
+    to_csv(KNN_COMPARE_HEADER, rows)
 }
 
 // ---------------------------------------------------------------------------
@@ -1357,6 +1469,40 @@ mod tests {
         for row in cg_lines {
             assert_eq!(row.split(',').count(), cg_cols, "{row}");
         }
+    }
+
+    #[test]
+    fn knn_compare_quick_suite_covers_every_setting() {
+        let csv = suite_knn_compare(QUICK);
+        let mut lines = csv.lines();
+        assert_eq!(lines.next(), Some(KNN_COMPARE_HEADER));
+        let cols = KNN_COMPARE_HEADER.split(',').count();
+        let rows: Vec<Vec<&str>> = lines.map(|l| l.split(',').collect()).collect();
+        assert!(
+            rows.iter()
+                .all(|r| r.len() == cols && r[cols - 1] == "true")
+        );
+        for dist in ["uniform", "multi-density", "extreme"] {
+            for set in ["dense", "sparse"] {
+                let of_set = rows.iter().filter(|r| r[1] == dist && r[2] == set);
+                // 2 values of k x (BruteForce, 2 grids, KdTree).
+                assert_eq!(of_set.count(), 2 * 4, "{dist}/{set}");
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "k-NN MISMATCH vs BruteForce")]
+    fn knn_verification_catches_a_wrong_tie_order() {
+        let mut ds = synthetic("uniform", 2, 0);
+        ds.points = vec![Point3::new(1.0, 0.0, 0.0), Point3::new(-1.0, 0.0, 0.0)];
+        ds.queries = vec![Point3::default()];
+        let brute = BruteForce::build(&ds.points);
+        let oracle = knn_oracle(&brute, &ds.queries, 2);
+        knn_query_fields(&ds, 2, &oracle, "Broken", |q, k, out, s| {
+            brute.knn_query(q, k, out, s);
+            out.reverse();
+        });
     }
 
     #[test]

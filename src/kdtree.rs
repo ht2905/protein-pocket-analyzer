@@ -6,10 +6,7 @@
 //! leaf bucket capacity `B`, exact fixed-radius queries (`SpatialIndex`), and
 //! exact `k`-NN queries via a bounded Max-Heap.
 
-use std::cmp::Ordering;
-use std::collections::BinaryHeap;
-
-use crate::index::{QueryStats, SpatialIndex, assert_valid_points, is_invalid_radius_query};
+use crate::index::{KBest, QueryStats, SpatialIndex, assert_valid_points, is_invalid_radius_query};
 use crate::point::Point3;
 use crate::trace::{Aabb, NoTrace, SearchTrace, TracedQuery, Tracer};
 
@@ -150,34 +147,6 @@ fn build_node(
     node_idx
 }
 
-#[derive(Clone, Copy, Debug)]
-struct KnnEntry {
-    dist_sq: f32,
-    idx: u32,
-}
-
-impl PartialEq for KnnEntry {
-    fn eq(&self, other: &Self) -> bool {
-        self.dist_sq.total_cmp(&other.dist_sq) == Ordering::Equal && self.idx == other.idx
-    }
-}
-
-impl Eq for KnnEntry {}
-
-impl PartialOrd for KnnEntry {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for KnnEntry {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.dist_sq
-            .total_cmp(&other.dist_sq)
-            .then_with(|| self.idx.cmp(&other.idx))
-    }
-}
-
 impl KdTree {
     /// Builds a KD-Tree with an explicit `KdTreeConfig`.
     /// Panics if `config.leaf_capacity == 0`, `points.len() > u32::MAX`, or any point is non-finite.
@@ -243,36 +212,18 @@ impl KdTree {
         if k == 0 || self.nodes.is_empty() || !q.is_finite() {
             return;
         }
-        let mut heap = BinaryHeap::with_capacity(k);
-        self.knn_search(0, q, k, &mut heap, stats);
-        out.extend(heap.into_sorted_vec().into_iter().map(|e| e.idx));
+        let mut best = KBest::new(k.min(self.points.len()));
+        self.knn_search(0, q, &mut best, stats);
+        best.write_sorted(out);
     }
 
-    fn knn_search(
-        &self,
-        node_idx: u32,
-        q: Point3,
-        k: usize,
-        heap: &mut BinaryHeap<KnnEntry>,
-        stats: &mut QueryStats,
-    ) {
+    fn knn_search(&self, node_idx: u32, q: Point3, best: &mut KBest, stats: &mut QueryStats) {
         stats.visit();
         match self.nodes[node_idx as usize] {
             KdNode::Leaf { start, end } => {
                 let (s, e) = (start as usize, end as usize);
                 for (&p, &id) in self.points[s..e].iter().zip(&self.indices[s..e]) {
-                    let d_sq = stats.dist_sq(p, q);
-                    let entry = KnnEntry {
-                        dist_sq: d_sq,
-                        idx: id,
-                    };
-                    if heap.len() < k {
-                        heap.push(entry);
-                    } else if let Some(mut worst) = heap.peek_mut()
-                        && entry < *worst
-                    {
-                        *worst = entry;
-                    }
+                    best.offer(stats.dist_sq(p, q), id);
                 }
             }
             KdNode::Internal {
@@ -287,10 +238,10 @@ impl KdTree {
                 } else {
                     (right, left)
                 };
-                self.knn_search(near, q, k, heap, stats);
-                // Inclusive <= preserves exact tie-breaking by atom index when diff^2 == worst.dist_sq.
-                if heap.len() < k || diff * diff <= heap.peek().unwrap().dist_sq {
-                    self.knn_search(far, q, k, heap, stats);
+                self.knn_search(near, q, best, stats);
+                // Inclusive <= preserves exact tie-breaking by atom index when diff^2 == bound.
+                if diff * diff <= best.bound() {
+                    self.knn_search(far, q, best, stats);
                 }
             }
         }

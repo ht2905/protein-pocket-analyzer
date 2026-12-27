@@ -146,10 +146,15 @@ impl IndexKind {
         IndexKind::KdTree,
         IndexKind::DynamicKdTree,
     ];
-    pub const KNN_ALL: [IndexKind; 2] = [IndexKind::BruteForce, IndexKind::KdTree];
+    /// The indexes with an exact k-NN query.
+    pub const KNN_ALL: [IndexKind; 3] = [
+        IndexKind::BruteForce,
+        IndexKind::UniformGrid,
+        IndexKind::KdTree,
+    ];
 
     pub fn supports_knn(self) -> bool {
-        matches!(self, IndexKind::BruteForce | IndexKind::KdTree)
+        Self::KNN_ALL.contains(&self)
     }
 
     pub fn name(self) -> &'static str {
@@ -509,7 +514,7 @@ impl Engine {
         }
     }
 
-    /// Runs an exact k-NN query on `BruteForce` or `KdTree`.
+    /// Runs an exact k-NN query on one of `IndexKind::KNN_ALL`.
     /// Returned `hits` are sorted ascending by slot id (for fast lookup/diff).
     pub fn run_knn(&self, kind: IndexKind, q: Point3, k: usize) -> RunResult {
         let mut cache = self.static_cache.borrow_mut();
@@ -526,6 +531,15 @@ impl Engine {
                 );
                 (*bt, qt, 0)
             }
+            IndexKind::UniformGrid => {
+                let (idx, bt) = cache.grid(self.params.cell_size);
+                let qt = timed_median(
+                    |out, st| idx.knn_query(q, k, out, st),
+                    &mut hits,
+                    &mut stats,
+                );
+                (*bt, qt, idx.memory_bytes())
+            }
             IndexKind::KdTree => {
                 let (idx, bt) = cache.kdtree(self.params.kd);
                 let qt = timed_median(
@@ -535,7 +549,7 @@ impl Engine {
                 );
                 (*bt, qt, idx.memory_bytes())
             }
-            _ => panic!("knn_query is only supported on BruteForce and KdTree"),
+            IndexKind::DynamicKdTree => panic!("DynamicKdTree has no k-NN query"),
         };
         for h in hits.iter_mut() {
             *h = cache.live_ids[*h as usize];
@@ -551,7 +565,8 @@ impl Engine {
         }
     }
 
-    /// Same k-NN query on `BruteForce` and `KdTree`; checked for exact parity.
+    /// Same k-NN query on every index of `IndexKind::KNN_ALL`; each row is
+    /// checked against BruteForce.
     pub fn compare_knn(&self, q: Point3, k: usize) -> Vec<CompareRow> {
         let brute = self.run_knn(IndexKind::BruteForce, q, k);
         IndexKind::KNN_ALL
@@ -1066,11 +1081,12 @@ mod tests {
     }
 
     #[test]
-    fn knn_compare_agrees_between_brute_and_kdtree() {
+    fn knn_compare_agrees_on_all_knn_indexes() {
         let pts = synthetic_points(SyntheticKind::Clustered, 200);
         let e = Engine::new(&pts, Params::default());
         let rows = e.compare_knn(pts[0], 15);
-        assert_eq!(rows.len(), 2);
+        let kinds: Vec<IndexKind> = rows.iter().map(|r| r.result.kind).collect();
+        assert_eq!(kinds, IndexKind::KNN_ALL);
         assert_eq!(rows[0].result.hits.len(), 15);
         assert!(rows.iter().all(|r| r.matches_brute));
         assert!(e.max_distance(pts[0], &rows[0].result.hits) > 0.0);
