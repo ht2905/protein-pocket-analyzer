@@ -1,0 +1,129 @@
+dataset,distribution,n,radius,index,params,build_ms,query_us_median,query_us_p95,dist_sq_calls,nodes_visited,hits,memory_bytes,matches_brute,note,query_set
+synthetic,uniform,100000,2,BruteForce,-,0.2889,70.6000,70.8000,100000.00,0.00,3.71,0,true,,mixed
+synthetic,uniform,100000,2,UniformGrid,cell=4.0 fixed,1.4025,0.0869,0.1010,42.48,6.50,3.71,462504,true,,mixed
+synthetic,uniform,100000,2,UniformGrid,cell=r,1.6621,0.1155,0.1293,16.45,19.86,3.71,900004,true,,mixed
+synthetic,uniform,100000,2,KdTree,split=LongestSpread;leaf=16,7.4570,0.1465,0.2628,70.22,29.16,3.71,596596,true,,mixed
+synthetic,uniform,100000,4,BruteForce,-,0.2889,71.0000,71.2000,100000.00,0.00,25.98,0,true,,mixed
+synthetic,uniform,100000,4,UniformGrid,cell=4.0 fixed,1.4025,0.2240,0.2600,124.61,19.26,25.98,462504,true,,mixed
+synthetic,uniform,100000,4,UniformGrid,cell=r,1.4746,0.2226,0.2613,124.61,19.26,25.98,462504,true,,mixed
+synthetic,uniform,100000,4,KdTree,split=LongestSpread;leaf=16,7.4570,0.4267,0.6467,201.28,57.80,25.98,596596,true,,mixed
+synthetic,uniform,100000,6,BruteForce,-,0.2889,72.1000,72.6000,100000.00,0.00,85.39,0,true,,mixed
+synthetic,uniform,100000,6,UniformGrid,cell=4.0 fixed,1.4025,0.5500,0.6000,264.59,41.10,85.39,462504,true,,mixed
+synthetic,uniform,100000,6,UniformGrid,cell=r,1.4940,0.5417,0.6583,392.12,18.82,85.39,419656,true,,mixed
+synthetic,uniform,100000,6,KdTree,split=LongestSpread;leaf=16,7.4570,1.1571,1.3857,441.14,106.58,85.39,596596,true,,mixed
+synthetic,uniform,100000,8,BruteForce,-,0.2889,74.3000,84.5000,100000.00,0.00,197.44,0,true,,mixed
+synthetic,uniform,100000,8,UniformGrid,cell=4.0 fixed,1.4025,1.1286,1.2571,477.05,74.35,197.44,462504,true,,mixed
+synthetic,uniform,100000,8,UniformGrid,cell=r,1.4929,1.4000,1.7000,903.59,18.92,197.44,408792,true,,mixed
+synthetic,uniform,100000,8,KdTree,split=LongestSpread;leaf=16,7.4570,2.3750,3.2750,799.29,177.00,197.44,596596,true,,mixed
+synthetic,uniform,100000,12,BruteForce,-,0.2889,83.0000,93.4000,100000.00,0.00,630.74,0,true,,mixed
+synthetic,uniform,100000,12,UniformGrid,cell=4.0 fixed,1.4025,3.8333,4.3667,1164.12,182.22,630.74,462504,true,,mixed
+synthetic,uniform,100000,12,UniformGrid,cell=r,1.4773,7.4000,9.3000,2777.42,18.16,630.74,402920,true,,mixed
+synthetic,uniform,100000,12,KdTree,split=LongestSpread;leaf=16,7.4570,7.9000,10.2000,1966.62,393.68,630.74,596596,true,,mixed
+synthetic,uniform,100000,16,BruteForce,-,0.2889,98.2000,102.1000,100000.00,0.00,1418.21,0,true,,mixed
+synthetic,uniform,100000,16,UniformGrid,cell=4.0 fixed,1.4025,10.2500,13.3000,2266.80,354.57,1418.21,462504,true,,mixed
+synthetic,uniform,100000,16,UniformGrid,cell=r,1.4361,22.9000,31.1000,6010.71,17.32,1418.21,401376,true,,mixed
+synthetic,uniform,100000,16,KdTree,split=LongestSpread;leaf=16,7.4570,22.0000,30.8000,3792.51,714.63,1418.21,596596,true,,mixed
+synthetic,uniform,100000,20,BruteForce,-,0.2889,118.9000,130.3000,100000.00,0.00,2639.09,0,true,,mixed
+synthetic,uniform,100000,20,UniformGrid,cell=4.0 fixed,1.4025,19.4000,26.1000,3835.80,599.43,2639.09,462504,true,,mixed
+synthetic,uniform,100000,20,UniformGrid,cell=r,1.4734,40.9000,61.5000,11152.70,13.95,2639.09,400504,true,,mixed
+synthetic,uniform,100000,20,KdTree,split=LongestSpread;leaf=16,7.4570,30.5000,45.3000,6376.90,1167.47,2639.09,596596,true,,mixed
+synthetic,uniform,100000,30,BruteForce,-,0.2889,202.4000,262.4000,100000.00,0.00,7826.30,0,true,,mixed
+synthetic,uniform,100000,30,UniformGrid,cell=4.0 fixed,1.4025,41.2000,66.7000,9973.20,1559.76,7826.30,462504,true,,mixed
+synthetic,uniform,100000,30,UniformGrid,cell=r,1.4733,109.5000,181.9000,28074.10,13.95,7826.30,400260,true,,mixed
+synthetic,uniform,100000,30,KdTree,split=LongestSpread;leaf=16,7.4570,62.6000,109.5000,16131.84,2822.43,7826.30,596596,true,,mixed
+synthetic,clustered,100000,2,BruteForce,-,0.2734,70.6000,71.8000,100000.00,0.00,16.57,0,true,,mixed
+synthetic,clustered,100000,2,UniformGrid,cell=4.0 fixed,1.4881,0.0854,0.3792,141.06,6.70,16.57,504404,true,,mixed
+synthetic,clustered,100000,2,UniformGrid,cell=r,1.5019,0.1162,0.3054,68.47,20.25,16.57,1235204,true,,mixed
+synthetic,clustered,100000,2,KdTree,split=LongestSpread;leaf=16,7.4551,0.1826,0.5609,122.02,38.77,16.57,596596,true,,mixed
+synthetic,clustered,100000,4,BruteForce,-,0.2734,71.3000,76.9000,100000.00,0.00,106.36,0,true,,mixed
+synthetic,clustered,100000,4,UniformGrid,cell=4.0 fixed,1.4881,0.3182,1.2364,340.15,19.82,106.36,504404,true,,mixed
+synthetic,clustered,100000,4,UniformGrid,cell=r,1.5809,0.3083,1.2333,340.15,19.82,106.36,504404,true,,mixed
+synthetic,clustered,100000,4,KdTree,split=LongestSpread;leaf=16,7.4551,0.5250,1.9875,364.28,84.48,106.36,596596,true,,mixed
+synthetic,clustered,100000,6,BruteForce,-,0.2734,75.8000,87.1000,100000.00,0.00,273.34,0,true,,mixed
+synthetic,clustered,100000,6,UniformGrid,cell=4.0 fixed,1.4881,0.8429,2.2429,545.40,43.41,273.34,504404,true,,mixed
+synthetic,clustered,100000,6,UniformGrid,cell=r,1.5386,0.9333,2.9167,677.03,19.65,273.34,432004,true,,mixed
+synthetic,clustered,100000,6,KdTree,split=LongestSpread;leaf=16,7.4551,1.5400,4.0000,642.55,136.91,273.34,596596,true,,mixed
+synthetic,clustered,100000,8,BruteForce,-,0.2734,74.6000,88.9000,100000.00,0.00,473.98,0,true,,mixed
+synthetic,clustered,100000,8,UniformGrid,cell=4.0 fixed,1.4881,1.6600,3.5000,767.79,79.31,473.98,504404,true,,mixed
+synthetic,clustered,100000,8,UniformGrid,cell=r,1.5074,1.7000,4.5000,1107.22,19.34,473.98,413504,true,,mixed
+synthetic,clustered,100000,8,KdTree,split=LongestSpread;leaf=16,7.4551,2.6250,5.9250,969.26,198.38,473.98,596596,true,,mixed
+synthetic,clustered,100000,12,BruteForce,-,0.2734,75.5000,91.5000,100000.00,0.00,909.40,0,true,,mixed
+synthetic,clustered,100000,12,UniformGrid,cell=4.0 fixed,1.4881,2.7250,5.9750,1328.10,199.41,909.40,504404,true,,mixed
+synthetic,clustered,100000,12,UniformGrid,cell=r,1.4635,4.0000,9.6667,2558.42,18.24,909.40,404004,true,,mixed
+synthetic,clustered,100000,12,KdTree,split=LongestSpread;leaf=16,7.4551,4.6000,10.9333,1836.53,357.29,909.40,596596,true,,mixed
+synthetic,clustered,100000,16,BruteForce,-,0.2734,80.2000,100.0000,100000.00,0.00,1519.51,0,true,,mixed
+synthetic,clustered,100000,16,UniformGrid,cell=4.0 fixed,1.4881,6.9000,13.4500,2201.68,394.44,1519.51,504404,true,,mixed
+synthetic,clustered,100000,16,UniformGrid,cell=r,1.4864,10.4500,21.5500,5353.40,18.61,1519.51,402052,true,,mixed
+synthetic,clustered,100000,16,KdTree,split=LongestSpread;leaf=16,7.4551,10.7000,21.9000,3288.95,619.58,1519.51,596596,true,,mixed
+synthetic,clustered,100000,20,BruteForce,-,0.2734,87.3000,109.1000,100000.00,0.00,2499.57,0,true,,mixed
+synthetic,clustered,100000,20,UniformGrid,cell=4.0 fixed,1.4881,11.2000,19.6000,3506.20,675.00,2499.57,504404,true,,mixed
+synthetic,clustered,100000,20,UniformGrid,cell=r,1.4188,25.2000,54.8000,8648.36,15.93,2499.57,400868,true,,mixed
+synthetic,clustered,100000,20,KdTree,split=LongestSpread;leaf=16,7.4551,22.2000,39.8000,5351.21,979.76,2499.57,596596,true,,mixed
+synthetic,clustered,100000,30,BruteForce,-,0.2734,98.3000,130.2000,100000.00,0.00,6797.95,0,true,,mixed
+synthetic,clustered,100000,30,UniformGrid,cell=4.0 fixed,1.4881,34.7000,55.6000,8495.59,1795.23,6797.95,504404,true,,mixed
+synthetic,clustered,100000,30,UniformGrid,cell=r,1.5229,67.2000,128.7000,23298.45,13.43,6797.95,400260,true,,mixed
+synthetic,clustered,100000,30,KdTree,split=LongestSpread;leaf=16,7.4551,46.4000,84.2000,13153.24,2314.76,6797.95,596596,true,,mixed
+synthetic,extreme,100000,2,BruteForce,-,0.2801,198.8000,261.8000,100000.00,0.00,7454.39,0,true,,cluster
+synthetic,extreme,100000,2,UniformGrid,cell=4.0 fixed,1.3902,165.4000,252.2000,47095.61,7.04,7454.39,462504,true,,cluster
+synthetic,extreme,100000,2,UniformGrid,cell=r,1.5949,108.6000,171.7000,26471.37,20.59,7454.39,900004,true,,cluster
+synthetic,extreme,100000,2,KdTree,split=LongestSpread;leaf=16,7.5403,62.3000,101.8000,15793.13,2780.61,7454.39,596596,true,,cluster
+synthetic,extreme,100000,4,BruteForce,-,0.2801,743.0000,904.5000,100000.00,0.00,39388.05,0,true,,cluster
+synthetic,extreme,100000,4,UniformGrid,cell=4.0 fixed,1.3902,386.8000,470.1000,73799.98,20.30,39388.05,462504,true,,cluster
+synthetic,extreme,100000,4,UniformGrid,cell=r,1.3849,387.3000,466.4000,73799.98,20.30,39388.05,462504,true,,cluster
+synthetic,extreme,100000,4,KdTree,split=LongestSpread;leaf=16,7.5403,187.2000,244.9000,60655.00,10187.98,39388.05,596596,true,,cluster
+synthetic,extreme,100000,6,BruteForce,-,0.2801,395.6000,839.4000,100000.00,0.00,76727.42,0,true,,cluster
+synthetic,extreme,100000,6,UniformGrid,cell=4.0 fixed,1.3902,235.0000,327.5000,88354.21,45.51,76727.42,462504,true,,cluster
+synthetic,extreme,100000,6,UniformGrid,cell=r,1.3668,255.8000,612.5000,89489.88,20.73,76727.42,419656,true,,cluster
+synthetic,extreme,100000,6,KdTree,split=LongestSpread;leaf=16,7.5403,226.2000,243.9000,87158.48,14391.42,76727.42,596596,true,,cluster
+synthetic,extreme,100000,8,BruteForce,-,0.2801,71.5000,116.9000,100000.00,0.00,89728.98,0,true,,cluster
+synthetic,extreme,100000,8,UniformGrid,cell=4.0 fixed,1.3902,77.9000,118.7000,90047.71,83.89,89728.98,462504,true,,cluster
+synthetic,extreme,100000,8,UniformGrid,cell=r,1.3749,77.0000,116.3000,90108.16,20.53,89728.98,408792,true,,cluster
+synthetic,extreme,100000,8,KdTree,split=LongestSpread;leaf=16,7.5403,197.0000,219.6000,90469.81,14893.64,89728.98,596596,true,,cluster
+synthetic,extreme,100000,12,BruteForce,-,0.2801,72.6000,77.8000,100000.00,0.00,90075.77,0,true,,cluster
+synthetic,extreme,100000,12,UniformGrid,cell=4.0 fixed,1.3902,79.2000,103.0000,90142.48,216.53,90075.77,462504,true,,cluster
+synthetic,extreme,100000,12,UniformGrid,cell=r,1.3273,77.3000,80.7000,90341.11,19.66,90075.77,402920,true,,cluster
+synthetic,extreme,100000,12,KdTree,split=LongestSpread;leaf=16,7.5403,197.3000,211.5000,90625.70,14915.67,90075.77,596596,true,,cluster
+synthetic,extreme,100000,16,BruteForce,-,0.2801,74.7000,75.0000,100000.00,0.00,90180.26,0,true,,cluster
+synthetic,extreme,100000,16,UniformGrid,cell=4.0 fixed,1.3902,81.9000,95.9000,90296.72,443.78,90180.26,462504,true,,cluster
+synthetic,extreme,100000,16,UniformGrid,cell=r,1.3512,79.2000,109.2000,90808.93,19.26,90180.26,401376,true,,cluster
+synthetic,extreme,100000,16,KdTree,split=LongestSpread;leaf=16,7.5403,200.4000,219.6000,91010.26,14989.59,90180.26,596596,true,,cluster
+synthetic,extreme,100000,20,BruteForce,-,0.2801,78.1000,79.1000,100000.00,0.00,90354.47,0,true,,cluster
+synthetic,extreme,100000,20,UniformGrid,cell=4.0 fixed,1.3902,86.4000,94.2000,90526.73,789.60,90354.47,462504,true,,cluster
+synthetic,extreme,100000,20,UniformGrid,cell=r,1.8227,80.2000,85.5000,92116.61,26.16,90354.47,400504,true,,cluster
+synthetic,extreme,100000,20,KdTree,split=LongestSpread;leaf=16,7.5403,199.5000,213.8000,91585.83,15106.60,90354.47,596596,true,,cluster
+synthetic,extreme,100000,30,BruteForce,-,0.2801,95.1000,96.1000,100000.00,0.00,91146.24,0,true,,cluster
+synthetic,extreme,100000,30,UniformGrid,cell=4.0 fixed,1.3902,103.5000,126.9000,91522.65,2344.27,91146.24,462504,true,,cluster
+synthetic,extreme,100000,30,UniformGrid,cell=r,1.5495,89.9000,93.4000,96432.98,23.75,91146.24,400260,true,,cluster
+synthetic,extreme,100000,30,KdTree,split=LongestSpread;leaf=16,7.5403,209.5000,223.6000,94002.85,15521.71,91146.24,596596,true,,cluster
+synthetic,extreme,100000,2,BruteForce,-,0.2801,70.5000,71.1000,100000.00,0.00,0.40,0,true,,background
+synthetic,extreme,100000,2,UniformGrid,cell=4.0 fixed,1.3902,0.0531,0.0581,3.83,6.32,0.40,462504,true,,background
+synthetic,extreme,100000,2,UniformGrid,cell=r,1.6100,0.0982,0.1073,1.62,19.55,0.40,900004,true,,background
+synthetic,extreme,100000,2,KdTree,split=LongestSpread;leaf=16,7.5403,0.0787,0.1888,38.26,22.45,0.40,596596,true,,background
+synthetic,extreme,100000,4,BruteForce,-,0.2801,70.6000,70.7000,100000.00,0.00,2.62,0,true,,background
+synthetic,extreme,100000,4,UniformGrid,cell=4.0 fixed,1.3902,0.1114,0.1257,12.23,18.97,2.62,462504,true,,background
+synthetic,extreme,100000,4,UniformGrid,cell=r,1.4378,0.1088,0.1228,12.23,18.97,2.62,462504,true,,background
+synthetic,extreme,100000,4,KdTree,split=LongestSpread;leaf=16,7.5403,0.1268,0.3195,84.38,35.58,2.62,596596,true,,background
+synthetic,extreme,100000,6,BruteForce,-,0.2801,70.7000,73.6000,100000.00,0.00,8.28,0,true,,background
+synthetic,extreme,100000,6,UniformGrid,cell=4.0 fixed,1.3902,0.2258,0.2484,32.65,40.14,8.28,462504,true,,background
+synthetic,extreme,100000,6,UniformGrid,cell=r,1.5656,0.1356,0.1600,45.98,18.62,8.28,419656,true,,background
+synthetic,extreme,100000,6,KdTree,split=LongestSpread;leaf=16,7.5403,0.2130,0.7565,154.94,53.37,8.28,596596,true,,background
+synthetic,extreme,100000,8,BruteForce,-,0.2801,71.0000,77.7000,100000.00,0.00,19.03,0,true,,background
+synthetic,extreme,100000,8,UniformGrid,cell=4.0 fixed,1.3902,0.4188,0.4625,85.58,73.35,19.03,462504,true,,background
+synthetic,extreme,100000,8,UniformGrid,cell=r,1.5232,0.2048,0.2571,552.51,18.49,19.03,408792,true,,background
+synthetic,extreme,100000,8,KdTree,split=LongestSpread;leaf=16,7.5403,0.3692,3.0538,332.86,90.36,19.03,596596,true,,background
+synthetic,extreme,100000,12,BruteForce,-,0.2801,71.8000,80.6000,100000.00,0.00,149.10,0,true,,background
+synthetic,extreme,100000,12,UniformGrid,cell=4.0 fixed,1.3902,1.3400,1.5600,737.78,178.91,149.10,462504,true,,background
+synthetic,extreme,100000,12,UniformGrid,cell=r,1.5277,0.5800,10.0600,2757.88,17.57,149.10,402920,true,,background
+synthetic,extreme,100000,12,KdTree,split=LongestSpread;leaf=16,7.5403,0.9800,4.7800,1362.54,275.04,149.10,596596,true,,background
+synthetic,extreme,100000,16,BruteForce,-,0.2801,73.4000,89.6000,100000.00,0.00,944.27,0,true,,background
+synthetic,extreme,100000,16,UniformGrid,cell=4.0 fixed,1.3902,3.6500,5.1500,1914.67,347.54,944.27,462504,true,,background
+synthetic,extreme,100000,16,UniformGrid,cell=r,1.9358,1.7000,47.8500,7385.73,17.03,944.27,401376,true,,background
+synthetic,extreme,100000,16,KdTree,split=LongestSpread;leaf=16,7.5403,2.6500,11.0500,2845.94,540.39,944.27,596596,true,,background
+synthetic,extreme,100000,20,BruteForce,-,0.2801,75.5000,80.0000,100000.00,0.00,2368.82,0,true,,background
+synthetic,extreme,100000,20,UniformGrid,cell=4.0 fixed,1.3902,5.9000,28.8500,4174.82,587.61,2368.82,462504,true,,background
+synthetic,extreme,100000,20,UniformGrid,cell=r,1.6940,4.5000,83.6000,13690.81,13.61,2368.82,400504,true,,background
+synthetic,extreme,100000,20,KdTree,split=LongestSpread;leaf=16,7.5403,3.9000,123.5000,5887.12,1052.45,2368.82,596596,true,,background
+synthetic,extreme,100000,30,BruteForce,-,0.2801,84.8000,98.7000,100000.00,0.00,9206.31,0,true,,background
+synthetic,extreme,100000,30,UniformGrid,cell=4.0 fixed,1.3902,20.1000,132.4000,12105.54,1520.84,9206.31,462504,true,,background
+synthetic,extreme,100000,30,UniformGrid,cell=r,2.3279,72.7000,102.2000,49592.53,14.28,9206.31,400260,true,,background
+synthetic,extreme,100000,30,KdTree,split=LongestSpread;leaf=16,7.5403,17.3000,229.9000,20797.67,3537.74,9206.31,596596,true,,background

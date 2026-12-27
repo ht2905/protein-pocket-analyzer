@@ -5,7 +5,7 @@
 //! means the same expected neighbor count at every N, so differences between
 //! indices come from the algorithm and not from a growing neighbor count.
 
-use crate::point::Point3;
+use crate::point::{Point3, dist_sq};
 use crate::trace::Aabb;
 
 /// Atoms per cubic Angstrom, roughly protein density.
@@ -111,6 +111,97 @@ pub fn needle_points(n: usize, rng: &mut Rng) -> Vec<Point3> {
         .collect()
 }
 
+/// Radius (Angstrom) of the dense ball of `extreme_cluster_points`.
+pub const EXTREME_BALL_RADIUS: f32 = 4.0;
+/// One point in this many is background, the other 90% lie in the ball.
+pub const EXTREME_BACKGROUND_EVERY: usize = 10;
+
+/// Center of the dense ball, which is the center of the bounding cube.
+pub fn extreme_center(n: usize) -> Point3 {
+    let c = 0.5 * box_side(n);
+    Point3::new(c, c, c)
+}
+
+/// `n` points with extremely skewed density: 90% uniform in one ball of radius
+/// `EXTREME_BALL_RADIUS` at the center, 10% uniform in the cube
+/// `[0, box_side(n))^3`, the same extent as `uniform_points`.
+///
+/// The ball volume is fixed, so its density grows with n (about 336 atoms/A^3
+/// at n = 1e5, 3000 times `DENSITY`). This is deliberately not physical: it is
+/// the adversarial case for a grid, whose one global cell size cannot fit both
+/// regions, while median splits adapt to the local density.
+pub fn extreme_cluster_points(n: usize, rng: &mut Rng) -> Vec<Point3> {
+    let side = box_side(n);
+    let center = extreme_center(n);
+    (1..=n)
+        .map(|i| {
+            if i % EXTREME_BACKGROUND_EVERY == 0 {
+                rng.point(0.0, side)
+            } else {
+                random_in_ball(rng, center, EXTREME_BALL_RADIUS)
+            }
+        })
+        .collect()
+}
+
+/// Uniform random point in the ball of radius `r` around `q` (rejection
+/// sampling from the cube; expected 6/pi ~ 1.9 tries).
+pub fn random_in_ball(rng: &mut Rng, q: Point3, r: f32) -> Point3 {
+    let r = r.max(0.0);
+    loop {
+        let (x, y, z) = (
+            rng.range(-1.0, 1.0),
+            rng.range(-1.0, 1.0),
+            rng.range(-1.0, 1.0),
+        );
+        if x * x + y * y + z * z <= 1.0 {
+            return Point3::new(q.x + x * r, q.y + y * r, q.z + z * r);
+        }
+    }
+}
+
+fn uniform_in(aabb: &Aabb, rng: &mut Rng) -> Point3 {
+    let (lo, hi) = (aabb.lo, aabb.hi);
+    Point3::new(
+        rng.range(lo.x, hi.x),
+        rng.range(lo.y, hi.y),
+        rng.range(lo.z, hi.z),
+    )
+}
+
+/// A random element of the non-empty `points`, moved by up to `QUERY_JITTER`
+/// along each axis.
+fn jittered_pick(points: &[Point3], rng: &mut Rng) -> Point3 {
+    let p = points[rng.next_u64() as usize % points.len()];
+    let j = rng.point(-QUERY_JITTER, QUERY_JITTER);
+    Point3::new(p.x + j.x, p.y + j.y, p.z + j.z)
+}
+
+/// `count` query points uniform in the bounding box of `points`.
+/// Empty `points` gives origin queries.
+pub fn background_queries(points: &[Point3], count: usize, rng: &mut Rng) -> Vec<Point3> {
+    let aabb = Aabb::of_points(points.iter().copied());
+    (0..count).map(|_| uniform_in(&aabb, rng)).collect()
+}
+
+/// `count` jittered copies of random members of `points` that lie in the ball
+/// (`center`, `radius`). Panics if the ball holds no point.
+pub fn cluster_queries(
+    points: &[Point3],
+    center: Point3,
+    radius: f32,
+    count: usize,
+    rng: &mut Rng,
+) -> Vec<Point3> {
+    let inside: Vec<Point3> = points
+        .iter()
+        .copied()
+        .filter(|&p| dist_sq(p, center) <= radius * radius)
+        .collect();
+    assert!(!inside.is_empty(), "no dataset point inside the ball");
+    (0..count).map(|_| jittered_pick(&inside, rng)).collect()
+}
+
 /// `count` query points: alternately uniform in the bounding box of `points`
 /// and a dataset point with small jitter. The second kind keeps queries inside
 /// dense regions of clustered data, where empty-space queries would understate
@@ -119,20 +210,57 @@ pub fn random_queries(points: &[Point3], count: usize, rng: &mut Rng) -> Vec<Poi
     let Some(aabb) = Aabb::try_of_points(points.iter().copied()) else {
         return vec![Point3::default(); count];
     };
-    let (lo, hi) = (aabb.lo, aabb.hi);
     (0..count)
         .map(|i| {
             if i % 2 == 0 {
-                Point3::new(
-                    rng.range(lo.x, hi.x),
-                    rng.range(lo.y, hi.y),
-                    rng.range(lo.z, hi.z),
-                )
+                uniform_in(&aabb, rng)
             } else {
-                let p = points[rng.next_u64() as usize % points.len()];
-                let j = rng.point(-QUERY_JITTER, QUERY_JITTER);
-                Point3::new(p.x + j.x, p.y + j.y, p.z + j.z)
+                jittered_pick(points, rng)
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extreme_is_deterministic_with_the_intended_split() {
+        let n = 20_000;
+        let pts = extreme_cluster_points(n, &mut Rng::new(5));
+        assert_eq!(pts, extreme_cluster_points(n, &mut Rng::new(5)));
+        assert_ne!(pts, extreme_cluster_points(n, &mut Rng::new(6)));
+        assert_eq!(pts.len(), n);
+
+        // Exactly 90% are drawn in the ball. The epsilon absorbs f32 rounding;
+        // about 0.1% of the background falls into the ball by chance.
+        let r = EXTREME_BALL_RADIUS + 1e-3;
+        let c = extreme_center(n);
+        let inside = pts.iter().filter(|&&p| dist_sq(p, c) <= r * r).count();
+        assert!((18_000..18_020).contains(&inside), "{inside}");
+
+        // The background spans the same cube as the uniform dataset.
+        let side = box_side(n);
+        let b = Aabb::of_points(pts.iter().copied());
+        for (lo, hi) in b.lo.to_array().into_iter().zip(b.hi.to_array()) {
+            assert!(lo >= 0.0 && lo < 0.02 * side, "{lo}");
+            assert!(hi <= side && hi > 0.98 * side, "{hi}");
+        }
+    }
+
+    #[test]
+    fn extreme_query_sets_target_their_region() {
+        let n = 20_000;
+        let mut rng = Rng::new(9);
+        let pts = extreme_cluster_points(n, &mut rng);
+        let c = extreme_center(n);
+        let reach = EXTREME_BALL_RADIUS + 3f32.sqrt() * QUERY_JITTER + 1e-3;
+        let near = |q: &&Point3| dist_sq(**q, c) <= reach * reach;
+        let cluster = cluster_queries(&pts, c, EXTREME_BALL_RADIUS, 200, &mut rng);
+        assert_eq!(cluster.iter().filter(near).count(), 200);
+        let background = background_queries(&pts, 200, &mut rng);
+        assert!(background.iter().filter(near).count() < 10);
+        assert_eq!(background_queries(&[], 1, &mut rng), [Point3::default()]);
+    }
 }

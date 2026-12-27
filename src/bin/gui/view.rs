@@ -80,6 +80,26 @@ impl Camera {
         (pos2(c.x + x1 * s, c.y - y2 * s), z2)
     }
 
+    /// World point under screen position `pos`, on the plane through `center`
+    /// perpendicular to the view direction. Inverse of `project` at depth 0: a
+    /// click fixes only two coordinates, the plane supplies the third.
+    pub fn unproject(&self, pos: Pos2, rect: Rect) -> Point3 {
+        let s = self.scale(rect);
+        let c = rect.center();
+        // Rotated coordinates (x1, y2, z2 = 0), then undo pitch, then yaw.
+        let x1 = (pos.x - c.x) / s;
+        let y2 = (c.y - pos.y) / s;
+        let (sp, cp) = self.pitch.sin_cos();
+        let dy = cp * y2;
+        let z1 = -sp * y2;
+        let (sy, cy) = self.yaw.sin_cos();
+        Point3::new(
+            self.center.x + cy * x1 - sy * z1,
+            self.center.y + dy,
+            self.center.z + sy * x1 + cy * z1,
+        )
+    }
+
     /// Mouse drag in pixels -> rotation. Pitch is clamped so the view never flips.
     pub fn rotate(&mut self, drag_x: f32, drag_y: f32) {
         const RAD_PER_PX: f32 = 0.01;
@@ -96,9 +116,13 @@ impl Camera {
 /// Atom whose projected position is nearest to `click`, if within `max_px`.
 /// Linear scan, O(n): picking is a UI step, not part of the measured work.
 /// Ties go to the first entry.
-pub fn pick_nearest(projected: &[(u32, Pos2)], click: Pos2, max_px: f32) -> Option<u32> {
+pub fn pick_nearest(
+    projected: impl IntoIterator<Item = (u32, Pos2)>,
+    click: Pos2,
+    max_px: f32,
+) -> Option<u32> {
     let mut best: Option<(u32, f32)> = None;
-    for &(id, p) in projected {
+    for (id, p) in projected {
         let d = p.distance_sq(click);
         if d <= max_px * max_px && best.is_none_or(|(_, bd)| d < bd) {
             best = Some((id, d));
@@ -309,6 +333,35 @@ mod tests {
     }
 
     #[test]
+    fn unproject_inverts_project_on_the_center_plane() {
+        let mut cam = Camera::fit(Point3::new(-12.0, 0.0, 1.0), Point3::new(14.0, 6.0, 33.0));
+        for (drag_x, drag_y, zoom) in [(0.0, 0.0, 1.0), (37.0, -52.0, 0.7), (250.0, 140.0, 6.0)] {
+            cam.rotate(drag_x, drag_y);
+            cam.zoom = zoom;
+            for click in [pos2(0.0, 0.0), pos2(13.0, 88.0), pos2(170.0, 20.0)] {
+                let (back, depth) = cam.project(cam.unproject(click, rect()), rect());
+                assert!(back.distance(click) < 1e-2, "{click:?} -> {back:?}");
+                assert!(close(depth, 0.0), "off the plane by {depth}");
+            }
+        }
+    }
+
+    #[test]
+    fn unproject_known_positions() {
+        let mut cam = Camera::fit(Point3::new(-1.0, -1.0, 4.0), Point3::new(1.0, 1.0, 6.0));
+        assert_eq!(cam.unproject(rect().center(), rect()), cam.center);
+        // 10 px right and 20 px up, unrotated: +x and +y at the center's z.
+        let s = cam.scale(rect());
+        let click = pos2(110.0, 30.0);
+        let p = cam.unproject(click, rect());
+        assert!(close(p.x, 10.0 / s) && close(p.y, 20.0 / s) && close(p.z, 5.0));
+        // Quarter yaw: screen right is world +z.
+        cam.yaw = std::f32::consts::FRAC_PI_2;
+        let p = cam.unproject(click, rect());
+        assert!(close(p.x, 0.0) && close(p.y, 20.0 / s) && close(p.z, 5.0 + 10.0 / s));
+    }
+
+    #[test]
     fn fitted_sphere_fills_the_short_side() {
         // Box diagonal 2*sqrt(3) -> radius sqrt(3); a point at +radius on x
         // lands on the edge of the 100 px high rect (50 px from the center).
@@ -381,15 +434,15 @@ mod tests {
             (3, pos2(14.0, 10.0)),
             (9, pos2(50.0, 50.0)),
         ];
-        assert_eq!(pick_nearest(&pts, pos2(13.0, 10.0), 5.0), Some(3));
-        assert_eq!(pick_nearest(&pts, pos2(11.0, 10.0), 5.0), Some(7));
-        assert_eq!(pick_nearest(&pts, pos2(30.0, 30.0), 5.0), None);
-        assert_eq!(pick_nearest(&[], pos2(0.0, 0.0), 5.0), None);
+        assert_eq!(pick_nearest(pts, pos2(13.0, 10.0), 5.0), Some(3));
+        assert_eq!(pick_nearest(pts, pos2(11.0, 10.0), 5.0), Some(7));
+        assert_eq!(pick_nearest(pts, pos2(30.0, 30.0), 5.0), None);
+        assert_eq!(pick_nearest([], pos2(0.0, 0.0), 5.0), None);
     }
 
     #[test]
     fn pick_tie_goes_to_first() {
         let pts = [(1, pos2(0.0, 0.0)), (2, pos2(2.0, 0.0))];
-        assert_eq!(pick_nearest(&pts, pos2(1.0, 0.0), 5.0), Some(1));
+        assert_eq!(pick_nearest(pts, pos2(1.0, 0.0), 5.0), Some(1));
     }
 }

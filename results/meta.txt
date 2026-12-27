@@ -14,4 +14,6 @@ suite_kdtree_s: 2.8
 suite_dynamic_s: 4.9
 suite_knn_s: 10.1
 suite_contact_s: 0.7
+suite_radius_s: 18.6
+suite_radius_run: git_commit=9c9e649caab077f51496cda5ac1e2cbdddbccefe; rustc=rustc 1.100.1 (20ddd0171 2026-11-25); profile=release; quick=false
 total_s: 32.3

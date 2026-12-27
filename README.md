@@ -21,7 +21,7 @@ cargo run --release --bin bench -- --suite all --quick --out results/   # short 
 
 ## Layout
 
-- `src/`: `SpatialIndex`, `DynamicIndex`, and `QueryStats` (`index.rs`), `Point3` (`point.rs`), the four indices (`brute.rs`, `grid.rs`, `kdtree.rs`, `dynamic_kdtree.rs`), streaming PDB and mmCIF parsers (`pdb.rs`), DSU contact-graph construction (`contact_graph.rs`), search-trace recording (`trace.rs`), synthetic point generators (`datagen.rs`), and the benchmark suites (`report.rs`).
+- `src/`: `SpatialIndex`, `DynamicIndex`, and `QueryStats` (`index.rs`), `Point3` (`point.rs`), the four indices (`brute.rs`, `grid.rs`, `kdtree.rs`, `dynamic_kdtree.rs`), streaming PDB and mmCIF parsers (`pdb.rs`), DSU contact-graph construction (`contact_graph.rs`), search-trace recording (`trace.rs`), seeded synthetic point generators for the `uniform`, `clustered`, `needle`, and `extreme` distributions (`datagen.rs`), and the benchmark suites (`report.rs`).
 - `src/bin/`: `bench.rs` and `gui/` (`main.rs`, `panels.rs`, `canvas.rs`, `engine.rs`, `view.rs`). The `gui` binary sits behind the default-on `gui` Cargo feature so headless builds can pass `--no-default-features`.
 - `tests/`: oracle equivalence and boundary checks (`equivalence.rs`), dynamic index contract tests (`dynamic.rs`), contact-graph tests (`contact_graph.rs`), trace invariants (`trace.rs`), real-structure parsing (`pdb_real.rs`), and `bench` CLI smoke tests (`bench_cli.rs`).
 - `scripts/`: `download_pdb_ladder.sh` fetches RCSB structures (`1HSG.pdb`, `4HHB.pdb`, `1C1G.pdb`, `1AON.pdb`, `4V5D.cif.gz`; set `INCLUDE_EXTREME=1` for `3J3Q.cif.gz`) into `data/raw/`. `open_pymol_demo.sh` opens the PyMOL scenes in `demo_pymol.pml` (`PYMOL_ENV`, default `sbvs`).
@@ -29,7 +29,9 @@ cargo run --release --bin bench -- --suite all --quick --out results/   # short 
 
 ## Benchmark suites
 
-`bench --suite` accepts `all`, `scaling`, `real`, `grid`, `kdtree`, `dynamic`, `knn`, or `contact`. Each suite writes one CSV to `--out` (default `results/`, git-ignored), along with `meta.txt` recording the CPU model, logical core count, OS/architecture, `rustc` version, git commit, build profile, seed, and per-suite runtime.
+`bench --suite` accepts `all`, `scaling`, `real`, `grid`, `kdtree`, `radius`, `dynamic`, `knn`, or `contact`. Each suite writes one CSV to `--out` (default `results/`), along with `meta.txt` recording the CPU model, logical core count, OS/architecture, `rustc` version, git commit, build profile, seed, and per-suite runtime.
+
+Running a single suite into a directory that already has a `meta.txt` keeps its existing fields and only updates `suite_<name>_s` and `suite_<name>_run` (commit, `rustc`, profile, and flags of that run). The other fields, including `total_s`, still describe the last `--suite all` run.
 
 Synthetic inputs and operation sequences use a fixed seed (`report::SEED`), so datasets and work counters repeat identically across runs and only timings vary. Every query checks its output against `BruteForce`; any mismatch aborts the run before the CSV is written, so completed files have `matches_brute` set to `true` on every row. Missing files in `data/raw/` are skipped with a warning.
 
@@ -50,6 +52,20 @@ Columns: `dataset,distribution,n,radius,index,params,build_ms,query_us_median,qu
 | `real.csv` | `1HSG`, `4HHB`, `1AON`, and `4V5D` at `r = 4, 6, 8, 10, 12` Å (contact through pocket radii); same three indices | Compares the indices on real protein coordinates across a 190x size range. |
 | `grid_sweep.csv` | `UniformGrid` with `cell = r * {0.25, 0.5, 1, 2, 4}`; `r = 4, 8, 12`; uniform `1e5`, clustered `1e5`, and `1AON` | Measures the cell-size trade-off between empty-cell probes (small cells) and wasted distance checks (large cells). |
 | `kdtree_sweep.csv` | `KdTree` across `{Cyclic, LongestSpread}` x leaf capacity `{4, 16, 64}`; `r = 4, 8, 12`; uniform, clustered, needle `1e5`, and `1AON` | Compares split policies and leaf capacities; the elongated needle cloud separates `LongestSpread` from `Cyclic`. |
+
+### Radius sweep suite (`radius_sweep.csv`)
+
+Columns: the static columns above plus a final `query_set`.
+
+Tests how sensitive the indices are to the query radius and to skewed density: `r = 2, 4, 6, 8, 12, 16, 20, 30` Å at `n = 1e5` (`--n N` overrides `n` and requires `--suite radius`; `--quick` runs `n = 2,000` at `r = 2, 8`).
+
+- `distribution`: `uniform`, `clustered`, or `extreme`. In `extreme`, 90% of the points are uniform in one ball of radius 4 Å at the center and 10% are uniform in the same cube as the `uniform` dataset (side `(n / 0.1)^(1/3)`, 100 Å at `n = 1e5`). It is an adversarial input, not a physical density.
+- `query_set`: `mixed` (half uniform in the bounding box, half jittered dataset points, as in the other suites) for `uniform` and `clustered`. `extreme` is measured twice: `cluster` (dataset points inside the ball, jittered by up to 1 Å per axis) and `background` (uniform in the bounding box).
+- `index` / `params`: `BruteForce` (`-`), `UniformGrid` with a fixed 4 Å cell (`cell=4.0 fixed`), `UniformGrid` rebuilt for every radius (`cell=r`), and `KdTree` (`split=LongestSpread;leaf=16`).
+- `build_ms`: all indices except `cell=r` are built once per dataset, so their value repeats across radii.
+- `note`: `cell_enlarged_to=<edge>` if the grid had to enlarge the requested cell to stay under its cell cap.
+
+For `extreme` / `background`, compare the median with `query_us_p95` and the mean `dist_sq_calls`: most queries never reach the ball, while the few that do dominate the mean.
 
 ### Dynamic workload suite (`dynamic.csv`)
 

@@ -1,7 +1,7 @@
 //! 3D orthographic viewport and search-trace overlay rendering.
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke};
-use protein_pocket_analyzer::RegionKind;
+use protein_pocket_analyzer::{Point3, RegionKind};
 
 use crate::engine::{IndexKind, QueryMode, TraceRun};
 use crate::view::{
@@ -23,7 +23,7 @@ const TRACE_EMPTY_LIGHT: Color32 = Color32::from_rgba_premultiplied(60, 85, 115,
 const TRACE_PRUNED_LIGHT: Color32 = Color32::from_rgba_premultiplied(120, 55, 175, 210);
 const TRACE_PRUNED_FILL_LIGHT: Color32 = Color32::from_rgba_premultiplied(120, 70, 180, 18);
 const OVERLAY_FONT_PX: f32 = 13.0;
-const PRESENTER_FONT_SCALE: f32 = 1.25;
+const QUERY_RED: Color32 = Color32::from_rgb(255, 60, 60);
 /// At most this many trace boxes are drawn per frame (12 line segments each).
 const TRACE_BOX_BUDGET: usize = 4000;
 
@@ -32,19 +32,14 @@ impl App {
         let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let rect = resp.rect;
         let palette = CanvasPalette::for_theme(self.light_canvas);
-        let font_scale = if self.presenter_scale {
-            PRESENTER_FONT_SCALE
-        } else {
-            1.0
-        };
-        let overlay_font = egui::FontId::proportional(OVERLAY_FONT_PX * font_scale);
+        let overlay_font = egui::FontId::proportional(OVERLAY_FONT_PX);
         painter.rect_filled(rect, 0.0, palette.bg);
         let Some(engine) = &self.engine else {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "Load a structure to begin.",
-                egui::FontId::proportional(18.0 * font_scale),
+                egui::FontId::proportional(18.0),
                 palette.overlay_text,
             );
             return;
@@ -74,17 +69,8 @@ impl App {
                 })
                 .collect();
             atoms.sort_by(|a, b| a.2.total_cmp(&b.2));
-            self.projection.pick = atoms.iter().map(|&(id, p, _)| (id, p)).collect();
             self.projection.atoms = atoms;
             self.projection.key = Some(key);
-        }
-
-        // Picking (display work only, not counted in QueryStats).
-        let mut picked = None;
-        if resp.clicked()
-            && let Some(pos) = resp.interact_pointer_pos()
-        {
-            picked = pick_nearest(&self.projection.pick, pos, PICK_RADIUS_PX);
         }
 
         // Single far-to-near pass over projected atoms using O(1) hit_mask:
@@ -122,6 +108,30 @@ impl App {
             painter.circle_filled(p, 1.0 + 1.2 * t, color);
             drawn_context += 1;
         }
+
+        // Picking (display work only, not counted in QueryStats). A visible atom
+        // near the click wins; atoms hidden by "Hits only" or "Slab" do not
+        // count. Otherwise the click places a free query point.
+        let clicked = resp
+            .interact_pointer_pos()
+            .filter(|_| resp.clicked())
+            .map(|pos| {
+                let hidden = |id, d| {
+                    !self.is_hit(id)
+                        && (self.hits_only
+                            || slab.is_some_and(|qd| !in_slab(d, qd, self.slab_thickness)))
+                };
+                let visible = self
+                    .projection
+                    .atoms
+                    .iter()
+                    .filter(|&&(id, _, d)| !hidden(id, d))
+                    .map(|&(id, p, _)| (id, p));
+                match pick_nearest(visible, pos, PICK_RADIUS_PX) {
+                    Some(id) => Clicked::Atom(id),
+                    None => Clicked::Empty(self.camera.unproject(pos, rect)),
+                }
+            });
 
         let trace_opts = TraceOpts {
             show_scanned: self.show_trace_scanned,
@@ -176,26 +186,31 @@ impl App {
                 QueryMode::Radius => self.radius,
                 QueryMode::Knn => self.knn_radius,
             };
-            let red = Stroke::new(1.5, Color32::from_rgb(255, 60, 60));
+            let red = Stroke::new(1.5, QUERY_RED);
             if draw_r > 0.0 {
-                painter.circle_stroke(
-                    c,
-                    draw_r * s,
-                    Stroke::new(1.0, Color32::from_rgb(255, 60, 60)),
-                );
+                painter.circle_stroke(c, draw_r * s, Stroke::new(1.0, QUERY_RED));
             }
             painter.line_segment([c - egui::vec2(7.0, 0.0), c + egui::vec2(7.0, 0.0)], red);
             painter.line_segment([c - egui::vec2(0.0, 7.0), c + egui::vec2(0.0, 7.0)], red);
         }
 
-        painter.text(
-            rect.left_bottom() + egui::vec2(8.0, -8.0),
-            egui::Align2::LEFT_BOTTOM,
-            "drag: rotate   scroll: zoom   click: pick query atom\n\
-             orange: hits   red: query + sphere, diff vs brute   blue: inserted",
-            overlay_font.clone(),
-            palette.overlay_text,
-        );
+        // Compact colour legend.
+        let mut at = rect.left_bottom() + egui::vec2(14.0, -16.0);
+        for (color, text) in [
+            (scale_rgb(palette.hit_rgb, 1.0), "hits"),
+            (QUERY_RED, "query + sphere"),
+            (scale_rgb(palette.inserted_rgb, 1.0), "inserted"),
+        ] {
+            painter.circle_filled(at, 4.0, color);
+            let label = painter.text(
+                at + egui::vec2(9.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                text,
+                overlay_font.clone(),
+                palette.overlay_text,
+            );
+            at.x = label.right() + 18.0;
+        }
 
         let mode_label = match self.query_mode {
             QueryMode::Radius => format!("r = {:.1} Å", self.radius),
@@ -216,13 +231,22 @@ impl App {
         if self.show_trace
             && let Some(t) = &self.trace
         {
-            draw_trace_legend(&painter, t, rect, &palette, font_scale, trace_opts);
+            draw_trace_legend(&painter, t, rect, &palette, trace_opts);
         }
 
-        if let Some(id) = picked {
-            self.select_atom(id);
+        match clicked {
+            Some(Clicked::Atom(id)) => self.select_atom(id),
+            Some(Clicked::Empty(q)) => self.select_free_point(q),
+            None => {}
         }
     }
+}
+
+/// What a click on the canvas landed on.
+enum Clicked {
+    Atom(u32),
+    /// No visible atom nearby; the unprojected world position.
+    Empty(Point3),
 }
 
 /// Colours for the 3D viewport in dark and light (alabaster) modes.
@@ -364,7 +388,6 @@ fn draw_trace_legend(
     t: &TraceRun,
     rect: Rect,
     palette: &CanvasPalette,
-    font_scale: f32,
     opts: TraceOpts,
 ) {
     let mut rows: Vec<(String, Option<Color32>)> =
@@ -418,13 +441,9 @@ fn draw_trace_legend(
         ));
     }
 
-    let font_px = OVERLAY_FONT_PX * font_scale;
-    let row_h = (font_px + 4.0).ceil();
-    let width = (300.0 * font_scale).ceil();
-    let (x, y0) = (
-        rect.right() - width,
-        rect.top() + (30.0 * font_scale).ceil(),
-    );
+    let row_h = (OVERLAY_FONT_PX + 4.0).ceil();
+    let width = 300.0;
+    let (x, y0) = (rect.right() - width, rect.top() + 30.0);
     let bg_rect = Rect::from_min_size(
         Pos2::new(x - 8.0, y0 - 6.0),
         egui::vec2(width, rows.len() as f32 * row_h + 10.0),
@@ -438,7 +457,7 @@ fn draw_trace_legend(
             egui::StrokeKind::Inside,
         );
     }
-    let font = egui::FontId::proportional(font_px);
+    let font = egui::FontId::proportional(OVERLAY_FONT_PX);
     for (i, (text, swatch)) in rows.into_iter().enumerate() {
         let y = y0 + i as f32 * row_h;
         if let Some(c) = swatch {

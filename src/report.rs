@@ -13,7 +13,10 @@ use std::time::Instant;
 
 use crate::brute::BruteForce;
 use crate::contact_graph::build_contact_graph;
-use crate::datagen::{Rng, clustered_points, needle_points, random_queries, uniform_points};
+use crate::datagen::{
+    EXTREME_BALL_RADIUS, Rng, background_queries, cluster_queries, clustered_points,
+    extreme_center, extreme_cluster_points, needle_points, random_queries, uniform_points,
+};
 use crate::dynamic_kdtree::{DEFAULT_REBUILD_RATIO, DynamicKdTree};
 use crate::grid::UniformGrid;
 use crate::index::{DynamicIndex, QueryStats, SpatialIndex};
@@ -51,6 +54,8 @@ query_us_median,query_us_p95,dist_sq_calls,nodes_visited,hits,memory_bytes,match
 pub struct Config {
     /// Small smoke run (seconds, even in a debug build).
     pub quick: bool,
+    /// Overrides N of the radius suite; the other suites ignore it.
+    pub n: Option<usize>,
 }
 
 impl Config {
@@ -64,7 +69,7 @@ impl Config {
 pub struct Dataset {
     /// `synthetic` or the PDB id.
     pub name: String,
-    /// `uniform`, `clustered`, `needle` or `protein`.
+    /// `uniform`, `clustered`, `needle`, `extreme` or `protein`.
     pub distribution: String,
     pub points: Vec<Point3>,
     pub queries: Vec<Point3>,
@@ -161,9 +166,9 @@ pub struct Run<'a> {
 /// Measures one index configuration on one (dataset, radius) and returns a
 /// CSV row matching `STATIC_HEADER`.
 ///
-/// 1. Untimed pass: build, run every query, count work, and compare each
-///    result with `oracle` (BruteForce). Panics loudly on any mismatch.
-/// 2. `REPEATS` timed builds; `build_ms` is the median.
+/// 1. `REPEATS` timed builds (`timed_build`); `build_ms` is the median.
+/// 2. Untimed pass: run every query, count work, and compare each result with
+///    `oracle` (BruteForce). Panics loudly on any mismatch.
 /// 3. `REPEATS` passes over the queries, each query timed on its own: one
 ///    sample = `inner` back-to-back runs of that query / `inner`, with `inner`
 ///    sized so a sample lasts ~`TARGET_SAMPLE_US` (timer resolution). Repeating
@@ -188,6 +193,37 @@ where
     B: Fn(&[Point3]) -> I,
     F: Fn(&I) -> (usize, String),
 {
+    let (idx, build_ms) = timed_build(&ds.points, build);
+    let info = info(&idx);
+    measure_built(ds, r, oracle, run, &idx, build_ms, info)
+}
+
+/// Builds `REPEATS` times; returns the last index and the median time in ms.
+fn timed_build<I>(points: &[Point3], build: impl Fn(&[Point3]) -> I) -> (I, f64) {
+    let mut builds = Vec::with_capacity(REPEATS);
+    let mut idx = None;
+    for _ in 0..REPEATS {
+        drop(idx.take());
+        let t = Instant::now();
+        let built = black_box(build(black_box(points)));
+        builds.push(t.elapsed().as_secs_f64() * 1e3);
+        idx = Some(built);
+    }
+    (idx.expect("REPEATS > 0"), median(&mut builds))
+}
+
+/// Steps 2 and 3 of `measure` on an index that is already built, so one index
+/// can be reused over several radii. `build_ms` and `(memory, params)` are
+/// copied into the row.
+fn measure_built<I: SpatialIndex>(
+    ds: &Dataset,
+    r: f32,
+    oracle: &[Vec<u32>],
+    run: Run,
+    idx: &I,
+    build_ms: f64,
+    (memory, params): (usize, String),
+) -> String {
     assert_eq!(
         oracle.len(),
         ds.queries.len(),
@@ -198,9 +234,7 @@ where
     assert!(!run.note.contains(','), "note must not contain commas");
     let nq = ds.queries.len().max(1) as f64;
 
-    // 1. Correctness and work (also warms caches and the output buffer).
-    let idx = build(&ds.points);
-    let (memory, params) = info(&idx);
+    // 2. Correctness and work (also warms caches and the output buffer).
     assert!(!params.contains(','), "params must not contain commas");
     let mut out = Vec::new();
     let mut stats = QueryStats::default();
@@ -222,19 +256,6 @@ where
             );
         }
     }
-    drop(idx);
-
-    // 2. Build time.
-    let mut builds = Vec::with_capacity(REPEATS);
-    let mut idx = None;
-    for _ in 0..REPEATS {
-        drop(idx.take());
-        let t = Instant::now();
-        let built = black_box(build(black_box(&ds.points)));
-        builds.push(t.elapsed().as_secs_f64() * 1e3);
-        idx = Some(built);
-    }
-    let idx = idx.expect("REPEATS > 0");
 
     // 3. Per-query latency.
     let (q_med, q_p95) = if run.time_queries {
@@ -255,7 +276,7 @@ where
         r,
         run.index,
         params,
-        median(&mut builds),
+        build_ms,
         q_med,
         q_p95,
         stats.dist_sq_calls as f64 / nq,
@@ -281,13 +302,15 @@ pub const BRUTE_TIMING_MAX_N: usize = 1_000_000;
 /// does not mix "more atoms" with "denser blobs".
 pub const ATOMS_PER_CLUSTER: usize = 1_000;
 
-/// Seeded synthetic dataset; `distribution` is `uniform`, `clustered` or `needle`.
+/// Seeded synthetic dataset; `distribution` is `uniform`, `clustered`,
+/// `needle` or `extreme`.
 pub fn synthetic(distribution: &str, n: usize, num_queries: usize) -> Dataset {
     let mut rng = Rng::new(SEED ^ name_hash(distribution) ^ (n as u64).rotate_left(32));
     let points = match distribution {
         "uniform" => uniform_points(n, &mut rng),
         "clustered" => clustered_points(n, (n / ATOMS_PER_CLUSTER).max(1), &mut rng),
         "needle" => needle_points(n, &mut rng),
+        "extreme" => extreme_cluster_points(n, &mut rng),
         other => panic!("unknown distribution {other}"),
     };
     let queries = random_queries(&points, num_queries, &mut rng);
@@ -538,6 +561,131 @@ pub fn suite_kdtree(cfg: Config) -> String {
         }
     }
     to_csv(STATIC_HEADER, rows)
+}
+
+/// Header of radius_sweep.csv: `STATIC_HEADER` plus the query set (`mixed`,
+/// `cluster` or `background`).
+pub const RADIUS_HEADER: &str = "dataset,distribution,n,radius,index,params,build_ms,\
+query_us_median,query_us_p95,dist_sq_calls,nodes_visited,hits,memory_bytes,matches_brute,note,query_set";
+
+/// Radii of the radius sweep (A), from half to 7.5 times the fixed grid cell.
+pub const SWEEP_RADII: [f32; 8] = [2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 20.0, 30.0];
+/// Edge of the fixed grid in the radius sweep (A).
+pub const FIXED_CELL: f32 = 4.0;
+/// Default N of the radius sweep.
+pub const SWEEP_N: usize = 100_000;
+
+/// The query sets of one radius-sweep dataset. Extreme data gets one set per
+/// region, since averaging over both would hide where the work goes.
+fn sweep_query_sets(ds: &Dataset, nq: usize) -> Vec<(&'static str, Vec<Point3>)> {
+    if ds.distribution != "extreme" {
+        return vec![("mixed", ds.queries.clone())];
+    }
+    let n = ds.points.len();
+    let rng = |set: &str| Rng::new(SEED ^ name_hash(set) ^ (n as u64).rotate_left(32));
+    let cluster = cluster_queries(
+        &ds.points,
+        extreme_center(n),
+        EXTREME_BALL_RADIUS,
+        nq,
+        &mut rng("extreme/cluster"),
+    );
+    let background = background_queries(&ds.points, nq, &mut rng("extreme/background"));
+    vec![("cluster", cluster), ("background", background)]
+}
+
+/// radius_sweep.csv: how sensitive each index is to the radius and to skewed
+/// density.
+///
+/// - Grid with a fixed cell s: a query touches O((r/s + 1)^3) cells, so large r
+///   costs many cell visits and small r scans volume far beyond the sphere.
+/// - Grid with cell = r: a constant number of cells per query, but it must be
+///   rebuilt for every radius, and a dense spot still falls into few cells.
+/// - KdTree: one build for all radii; median splits follow the density.
+///
+/// BruteForce, the fixed grid and KdTree are built once per dataset, so their
+/// rows repeat the same `build_ms` at every radius.
+pub fn suite_radius(cfg: Config) -> String {
+    let (default_n, radii): (usize, &[f32]) = if cfg.quick {
+        (2_000, &[2.0, 8.0])
+    } else {
+        (SWEEP_N, &SWEEP_RADII)
+    };
+    let n = cfg.n.unwrap_or(default_n);
+    let mut rows = Vec::new();
+    for dist in ["uniform", "clustered", "extreme"] {
+        let mut ds = synthetic(dist, n, cfg.num_queries());
+        let (brute, brute_ms) = timed_build(&ds.points, BruteForce::build);
+        let (fixed, fixed_ms) =
+            timed_build(&ds.points, |p| UniformGrid::with_cell_size(p, FIXED_CELL));
+        let (tree, tree_ms) = timed_build(&ds.points, KdTree::build);
+        for (set, queries) in sweep_query_sets(&ds, cfg.num_queries()) {
+            ds.queries = queries;
+            for &r in radii {
+                progress(&format!("radius/{set}"), &ds, r);
+                let oracle = oracle_answers(&ds, r);
+                let (tuned, tuned_ms) =
+                    timed_build(&ds.points, |p| UniformGrid::with_cell_size(p, r));
+                let new_rows = [
+                    measure_built(
+                        &ds,
+                        r,
+                        &oracle,
+                        run("BruteForce"),
+                        &brute,
+                        brute_ms,
+                        (0, "-".into()),
+                    ),
+                    sweep_grid_row(
+                        &ds,
+                        r,
+                        &oracle,
+                        &fixed,
+                        fixed_ms,
+                        FIXED_CELL,
+                        format!("cell={FIXED_CELL:.1} fixed"),
+                    ),
+                    sweep_grid_row(&ds, r, &oracle, &tuned, tuned_ms, r, "cell=r".into()),
+                    measure_built(
+                        &ds,
+                        r,
+                        &oracle,
+                        run("KdTree"),
+                        &tree,
+                        tree_ms,
+                        (tree.memory_bytes(), kd_params(tree.config())),
+                    ),
+                ];
+                rows.extend(new_rows.map(|row| format!("{row},{set}")));
+            }
+        }
+    }
+    to_csv(RADIUS_HEADER, rows)
+}
+
+/// One grid row of the radius sweep. `note` tells if the grid enlarged the
+/// requested `cell` to stay under its cell cap.
+fn sweep_grid_row(
+    ds: &Dataset,
+    r: f32,
+    oracle: &[Vec<u32>],
+    grid: &UniformGrid,
+    build_ms: f64,
+    cell: f32,
+    params: String,
+) -> String {
+    let note = if grid.cell_size() == cell {
+        String::new()
+    } else {
+        format!("cell_enlarged_to={:.3}", grid.cell_size())
+    };
+    let run = Run {
+        index: "UniformGrid",
+        time_queries: true,
+        note: &note,
+    };
+    let info = (grid.memory_bytes(), params);
+    measure_built(ds, r, oracle, run, grid, build_ms, info)
 }
 
 // ---------------------------------------------------------------------------
@@ -1031,6 +1179,57 @@ pub fn suite_contact(cfg: Config) -> String {
 mod tests {
     use super::*;
 
+    const QUICK: Config = Config {
+        quick: true,
+        n: None,
+    };
+
+    #[test]
+    fn radius_suite_rows_match_header_and_brute() {
+        assert_eq!(RADIUS_HEADER, format!("{STATIC_HEADER},query_set"));
+        let csv = suite_radius(Config {
+            n: Some(1_000),
+            ..QUICK
+        });
+        let mut lines = csv.lines();
+        let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+        let col = |name: &str| header.iter().position(|&h| h == name).unwrap();
+        let rows: Vec<Vec<&str>> = lines.map(|l| l.split(',').collect()).collect();
+        // (uniform/mixed, clustered/mixed, extreme/cluster, extreme/background)
+        // x 2 radii x 4 index configurations.
+        assert_eq!(rows.len(), 4 * 2 * 4);
+        for group in rows.chunks(4) {
+            for row in group {
+                assert_eq!(row.len(), header.len(), "{row:?}");
+                assert_eq!(row[col("n")], "1000");
+                assert_eq!(row[col("matches_brute")], "true", "{row:?}");
+                assert_eq!(row[col("hits")], group[0][col("hits")], "{row:?}");
+            }
+            let params: Vec<&str> = group.iter().map(|r| r[col("params")]).collect();
+            assert_eq!(
+                params,
+                [
+                    "-",
+                    "cell=4.0 fixed",
+                    "cell=r",
+                    "split=LongestSpread;leaf=16"
+                ]
+            );
+        }
+        for (dist, set) in [
+            ("uniform", "mixed"),
+            ("clustered", "mixed"),
+            ("extreme", "cluster"),
+            ("extreme", "background"),
+        ] {
+            let k = rows
+                .iter()
+                .filter(|r| r[col("distribution")] == dist && r[col("query_set")] == set)
+                .count();
+            assert_eq!(k, 8, "{dist}/{set}");
+        }
+    }
+
     #[test]
     fn median_and_percentile_on_known_arrays() {
         assert_eq!(median(&mut [3.0, 1.0, 2.0]), 2.0);
@@ -1128,7 +1327,7 @@ mod tests {
 
     #[test]
     fn dynamic_suite_quick_rows_match_header() {
-        let csv = suite_dynamic(Config { quick: true });
+        let csv = suite_dynamic(QUICK);
         let mut lines = csv.lines();
         assert_eq!(lines.next(), Some(DYNAMIC_HEADER));
         let cols = DYNAMIC_HEADER.split(',').count();
@@ -1141,7 +1340,7 @@ mod tests {
 
     #[test]
     fn knn_and_contact_quick_suites_match_headers() {
-        let knn_csv = suite_knn(Config { quick: true });
+        let knn_csv = suite_knn(QUICK);
         let mut knn_lines = knn_csv.lines();
         assert_eq!(knn_lines.next(), Some(KNN_HEADER));
         let knn_cols = KNN_HEADER.split(',').count();
@@ -1151,7 +1350,7 @@ mod tests {
             assert_eq!(row.split(',').count(), knn_cols, "{row}");
         }
 
-        let cg_csv = suite_contact(Config { quick: true });
+        let cg_csv = suite_contact(QUICK);
         let mut cg_lines = cg_csv.lines();
         assert_eq!(cg_lines.next(), Some(CONTACT_HEADER));
         let cg_cols = CONTACT_HEADER.split(',').count();

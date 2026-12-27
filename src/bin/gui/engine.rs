@@ -18,7 +18,9 @@
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-use protein_pocket_analyzer::datagen::{Rng, clustered_points, needle_points, uniform_points};
+use protein_pocket_analyzer::datagen::{
+    Rng, clustered_points, extreme_cluster_points, needle_points, uniform_points,
+};
 use protein_pocket_analyzer::pdb::Atom;
 use protein_pocket_analyzer::point::dist_sq;
 use protein_pocket_analyzer::{
@@ -37,13 +39,15 @@ pub enum SyntheticKind {
     Uniform,
     Clustered,
     Needle,
+    Extreme,
 }
 
 impl SyntheticKind {
-    pub const ALL: [SyntheticKind; 3] = [
+    pub const ALL: [SyntheticKind; 4] = [
         SyntheticKind::Uniform,
         SyntheticKind::Clustered,
         SyntheticKind::Needle,
+        SyntheticKind::Extreme,
     ];
 
     pub fn name(self) -> &'static str {
@@ -51,6 +55,7 @@ impl SyntheticKind {
             SyntheticKind::Uniform => "uniform",
             SyntheticKind::Clustered => "clustered",
             SyntheticKind::Needle => "needle",
+            SyntheticKind::Extreme => "extreme",
         }
     }
 }
@@ -62,6 +67,7 @@ pub fn synthetic_points(kind: SyntheticKind, n: usize) -> Vec<Point3> {
         SyntheticKind::Uniform => uniform_points(n, &mut rng),
         SyntheticKind::Clustered => clustered_points(n, 8, &mut rng),
         SyntheticKind::Needle => needle_points(n, &mut rng),
+        SyntheticKind::Extreme => extreme_cluster_points(n, &mut rng),
     }
 }
 
@@ -595,6 +601,17 @@ impl Engine {
             .collect()
     }
 
+    /// Up to `count` live ids to delete: the `selected` atom first (if there is
+    /// one and it is live), then the lowest other ids.
+    pub fn delete_targets(&self, selected: Option<u32>, count: usize) -> Vec<u32> {
+        let selected = selected.filter(|&id| self.point(id).is_some());
+        let others = self
+            .live()
+            .map(|(id, _)| id)
+            .filter(|&id| Some(id) != selected);
+        selected.into_iter().chain(others).take(count).collect()
+    }
+
     /// Live atom nearest to `p` (lowest id on ties), `None` if no atom is live.
     /// GUI setup only: a plain O(n) scan with the uncounted `dist_sq`, not a
     /// measured query.
@@ -711,27 +728,11 @@ pub fn diff_sorted(index_hits: &[u32], brute_hits: &[u32]) -> HitDiff {
     d
 }
 
-/// Uniform random point in the ball of radius `r` around `q` (rejection
-/// sampling from the cube; expected 6/pi ~ 1.9 tries).
-pub fn random_in_ball(rng: &mut Rng, q: Point3, r: f32) -> Point3 {
-    let r = r.max(0.0);
-    loop {
-        let (x, y, z) = (
-            rng.range(-1.0, 1.0),
-            rng.range(-1.0, 1.0),
-            rng.range(-1.0, 1.0),
-        );
-        if x * x + y * y + z * z <= 1.0 {
-            return Point3::new(q.x + x * r, q.y + y * r, q.z + z * r);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use protein_pocket_analyzer::SplitPolicy;
-    use protein_pocket_analyzer::datagen::uniform_points;
+    use protein_pocket_analyzer::datagen::random_in_ball;
 
     fn engine(n: usize, seed: u64) -> (Engine, Rng) {
         let mut rng = Rng::new(seed);
@@ -931,6 +932,31 @@ mod tests {
         assert_eq!(median(&mut [ms(5), ms(1), ms(3)]), ms(3));
         assert_eq!(median(&mut [ms(4), ms(1), ms(3), ms(2)]), ms(3));
         assert_eq!(median(&mut []), Duration::ZERO);
+    }
+
+    #[test]
+    fn delete_targets_with_and_without_selection() {
+        let (mut e, _) = engine(6, 2);
+        e.remove(0);
+        assert_eq!(e.delete_targets(Some(4), 3), [4, 1, 2]);
+        assert_eq!(e.delete_targets(Some(0), 2), [1, 2], "deleted selection");
+        assert_eq!(e.delete_targets(None, 2), [1, 2]);
+        assert_eq!(e.delete_targets(Some(4), 99).len(), 5);
+    }
+
+    #[test]
+    fn free_query_point_works_on_every_entry_point() {
+        let pts = synthetic_points(SyntheticKind::Extreme, 2_000);
+        let e = Engine::new(&pts, Params::default());
+        // Not an atom; one inside the cloud and one outside its bounding box.
+        for q in [Point3::new(11.3, 14.1, 13.7), Point3::new(-5.0, 40.0, 3.0)] {
+            assert!(pts.iter().all(|&p| p != q));
+            assert_all_match(&e, q, 6.0);
+            assert!(e.compare_knn(q, 9).iter().all(|r| r.matches_brute));
+            for k in IndexKind::ALL {
+                assert_eq!(e.trace(k, q, 6.0).hits, direct(&e, q, 6.0));
+            }
+        }
     }
 
     #[test]

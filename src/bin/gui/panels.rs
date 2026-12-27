@@ -1,6 +1,6 @@
 //! Left control panel UI sections and display formatters for the GUI.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use eframe::egui::{self, Color32, RichText};
 use protein_pocket_analyzer::SplitPolicy;
@@ -151,18 +151,11 @@ impl App {
     fn query_section(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.strong("2. Query");
-            let mode_before = self.query_mode;
             ui.selectable_value(&mut self.query_mode, QueryMode::Radius, "Radius");
             ui.selectable_value(&mut self.query_mode, QueryMode::Knn, "k-NN");
-            if self.query_mode != mode_before {
-                if self.query_mode == QueryMode::Knn && !self.kind.supports_knn() {
-                    self.kind = IndexKind::KdTree;
-                }
-                self.query_dirty_since = None;
-                self.run_query();
-                self.compare_all();
+            if self.query_mode == QueryMode::Knn && !self.kind.supports_knn() {
+                self.kind = IndexKind::KdTree;
             }
-            let kind_before = self.kind;
             let kinds: &[IndexKind] = match self.query_mode {
                 QueryMode::Radius => &IndexKind::ALL,
                 QueryMode::Knn => &IndexKind::KNN_ALL,
@@ -174,45 +167,47 @@ impl App {
                         ui.selectable_value(&mut self.kind, k, k.name());
                     }
                 });
-            if self.kind != kind_before {
-                self.run_query();
-            }
             match self.query_mode {
                 QueryMode::Radius => {
-                    if ui
-                        .add(egui::Slider::new(&mut self.radius, 0.5..=20.0).text("r (Å)"))
-                        .changed()
-                    {
-                        self.query_dirty_since = Some(Instant::now());
-                    }
+                    ui.add(egui::Slider::new(&mut self.radius, 0.5..=20.0).text("r (Å)"))
                 }
-                QueryMode::Knn => {
-                    if ui
-                        .add(egui::Slider::new(&mut self.knn_k, 1..=200).text("k"))
-                        .changed()
-                    {
-                        self.query_dirty_since = Some(Instant::now());
-                    }
-                }
-            }
+                QueryMode::Knn => ui.add(egui::Slider::new(&mut self.knn_k, 1..=200).text("k")),
+            };
         });
         let num_slots = self.engine.as_ref().map_or(0, Engine::num_slots);
-        let mut id = self.query_atom;
+        // The field edits an i64 so that -1 can stand for "free point".
+        let current = self.query_atom.map_or(-1, i64::from);
+        let mut id = current;
         ui.horizontal(|ui| {
             ui.label("query atom");
-            ui.add(egui::DragValue::new(&mut id).range(0..=num_slots.saturating_sub(1) as u32))
-                .on_hover_text("Or click an atom in the view.");
-            let live = self.engine.as_ref().and_then(|e| e.point(self.query_atom));
-            match (live, self.query) {
-                (Some(_), Some(q)) => ui.label(format!("q = {}", fmt_point(q))),
-                (None, Some(q)) => ui.colored_label(
+            let last_slot = num_slots.saturating_sub(1) as i64;
+            ui.add(
+                egui::DragValue::new(&mut id)
+                    .range(current.min(0)..=last_slot)
+                    .custom_formatter(|v, _| {
+                        if v < 0.0 {
+                            "free point".into()
+                        } else {
+                            format!("{v:.0}")
+                        }
+                    }),
+            )
+            .on_hover_text(
+                "Atom id. Or click in the view: an atom selects it, \
+                 empty space places a free query point.",
+            );
+            match (self.live_selection(), self.query) {
+                (None, Some(q)) if self.query_atom.is_some() => ui.colored_label(
                     Color32::YELLOW,
                     format!("deleted; q kept at {}", fmt_point(q)),
                 ),
+                (_, Some(q)) => ui.label(format!("q = {}", fmt_point(q))),
                 _ => ui.label("no query point"),
             };
         });
-        if id != self.query_atom {
+        if id != current
+            && let Ok(id) = u32::try_from(id)
+        {
             self.select_atom(id);
         }
 
@@ -248,7 +243,6 @@ impl App {
                     ui.add(egui::DragValue::new(&mut self.leaf_capacity).range(1..=256));
                 });
             });
-            ui.small("Changes apply on Run query / Compare all.");
         });
 
         ui.horizontal_wrapped(|ui| {
@@ -290,7 +284,6 @@ impl App {
             ui.checkbox(&mut self.hits_only, "Hits only");
             ui.checkbox(&mut self.slab, "Slab");
             ui.checkbox(&mut self.light_canvas, "Light canvas");
-            ui.checkbox(&mut self.presenter_scale, "1.25× text");
             if ui.button("Reset view").clicked()
                 && let Some(l) = &self.loaded
             {
@@ -318,18 +311,6 @@ impl App {
             ui.label("Press \"Compare all indexes\".");
             return;
         }
-        let stale = self.compare_key.filter(|&(m, q, r, k, p)| {
-            m != self.query_mode
-                || Some(q) != self.query
-                || (m == QueryMode::Radius && r != self.radius)
-                || (m == QueryMode::Knn && k != self.knn_k)
-                || p != self.params()
-        });
-        let (agree, mismatch) = if stale.is_some() {
-            (Color32::GRAY, Color32::GRAY)
-        } else {
-            (Color32::LIGHT_GREEN, DIFF_RED)
-        };
         match verdict(&self.compare) {
             Verdict::AllAgree { indexes, hits } => ui.label(
                 RichText::new(format!(
@@ -337,38 +318,21 @@ impl App {
                 ))
                 .size(17.0)
                 .strong()
-                .color(agree),
+                .color(Color32::LIGHT_GREEN),
             ),
             Verdict::Mismatch(names) => ui.label(
                 RichText::new(format!("MISMATCH: {}", names.join(", ")))
                     .size(17.0)
                     .strong()
-                    .color(mismatch),
+                    .color(DIFF_RED),
             ),
         };
-        if let Some((m, q, r, k, p)) = stale {
-            let desc = match m {
-                QueryMode::Radius => format!("r = {r:.1} Å"),
-                QueryMode::Knn => format!("k = {k}"),
-            };
-            let reason = if p != self.params() {
-                " (build parameters changed)"
-            } else {
-                ""
-            };
-            ui.colored_label(
-                Color32::YELLOW,
-                format!(
-                    "Table is for {desc} at {}{reason}; press Compare all to update.",
-                    fmt_point(q)
-                ),
-            );
-        }
         let brute_calls = self
             .compare
             .iter()
             .find(|r| r.result.kind == IndexKind::BruteForce)
             .map_or(0, |r| r.result.stats.dist_sq_calls);
+        let fastest = self.compare.iter().map(|r| r.result.query_time).min();
         egui::ScrollArea::horizontal()
             .id_salt("compare_scroll")
             .show(ui, |ui| {
@@ -376,9 +340,17 @@ impl App {
                     let headers = [
                         ("index", ""),
                         ("hits", ""),
-                        ("dist_sq", "Distance computations (main work metric)."),
-                        ("x fewer", "BruteForce dist_sq / this index's dist_sq."),
-                        ("visited", "Tree nodes or grid cells visited."),
+                        (
+                            "distance tests",
+                            "Point-to-point distance computations (dist_sq_calls, \
+                             the main work metric).",
+                        ),
+                        (
+                            "tests vs brute",
+                            "How many times fewer distance tests than BruteForce: \
+                             BruteForce's count / this index's count.",
+                        ),
+                        ("nodes/cells", "Tree nodes or grid cells visited."),
                         (
                             "build",
                             "DynamicKdTree: last full rebuild \
@@ -386,13 +358,10 @@ impl App {
                         ),
                         (
                             "query",
-                            "Median of the timed runs; counters come from a single run.",
+                            "Median of the timed runs, fastest in bold; counters come \
+                             from a single run.",
                         ),
-                        (
-                            "memory",
-                            "Index arrays only; * includes the index's own point copy.",
-                        ),
-                        ("", ""),
+                        ("memory", "Index arrays only, except where marked *."),
                     ];
                     for (h, tip) in headers {
                         let r = ui.strong(h);
@@ -412,12 +381,14 @@ impl App {
                         });
                         ui.monospace(r.stats.nodes_or_cells_visited.to_string());
                         ui.monospace(fmt_dur(r.build_time));
-                        ui.monospace(fmt_dur(r.query_time));
-                        ui.monospace(fmt_mem(r));
-                        if row.matches_brute {
-                            ui.colored_label(Color32::LIGHT_GREEN, "ok");
+                        if Some(r.query_time) == fastest {
+                            bold_monospace(ui, &fmt_dur(r.query_time));
                         } else {
-                            ui.colored_label(Color32::RED, "MISMATCH");
+                            ui.monospace(fmt_dur(r.query_time));
+                        }
+                        memory_label(ui, r);
+                        if !row.matches_brute {
+                            ui.colored_label(DIFF_RED, "MISMATCH");
                         }
                         ui.end_row();
                     }
@@ -434,20 +405,6 @@ impl App {
             return;
         };
         ui.strong(format!("3. Selected index: {}", r.kind.name()));
-        let stale = self.last_key.is_some_and(|(m, k, q, rad, kk, p)| {
-            m != self.query_mode
-                || k != self.kind
-                || Some(q) != self.query
-                || (m == QueryMode::Radius && rad != self.radius)
-                || (m == QueryMode::Knn && kk != self.knn_k)
-                || p != self.params()
-        });
-        if stale {
-            ui.colored_label(
-                Color32::YELLOW,
-                "Result is stale for the current query or build parameters; press Run query to update.",
-            );
-        }
         let mut rows = vec![
             ("hits".to_string(), r.hits.len().to_string()),
             ("dist_sq_calls".into(), r.stats.dist_sq_calls.to_string()),
@@ -457,7 +414,7 @@ impl App {
             ),
             ("build time".into(), fmt_build(r)),
             ("query (median)".into(), fmt_dur(r.query_time)),
-            ("memory".into(), fmt_mem(r)),
+            (MEMORY_ROW.into(), String::new()), // drawn by `memory_label`
         ];
         if let Some(t) = &self.trace {
             rows.extend(
@@ -473,7 +430,11 @@ impl App {
                 for pair in rows.chunks(2) {
                     for (k, v) in pair {
                         ui.label(k);
-                        ui.monospace(v);
+                        if k == MEMORY_ROW {
+                            memory_label(ui, r);
+                        } else {
+                            ui.monospace(v);
+                        }
                     }
                     ui.end_row();
                 }
@@ -488,7 +449,6 @@ impl App {
                 let (p, t) = e.dkd_state();
                 (e.live_count(), p, t, e.dkd_rebuild_count())
             });
-        let inserted = self.inserted.len();
         let dirty = !self.inserted.is_empty()
             || live != self.base_points.len()
             || pending > 0
@@ -521,17 +481,22 @@ impl App {
             {
                 self.insert_batch(100);
             }
+            let has_atom = self.live_selection().is_some();
             if ui
-                .add_enabled(dynamic, egui::Button::new("Delete selected"))
+                .add_enabled(dynamic && has_atom, egui::Button::new("Delete selected"))
                 .on_hover_text(tip)
-                .on_disabled_hover_text(tip)
+                .on_disabled_hover_text(if has_atom {
+                    tip
+                } else {
+                    "No live atom is selected (free query point or deleted atom)."
+                })
                 .clicked()
             {
-                self.delete_batch(1);
+                self.delete_selected();
             }
             if ui
                 .add_enabled(dynamic, egui::Button::new("-25"))
-                .on_hover_text("Delete up to 25 live atoms (starting with the selected atom).")
+                .on_hover_text("Delete up to 25 live atoms (the selected atom first, if any).")
                 .on_disabled_hover_text(tip)
                 .clicked()
             {
@@ -545,10 +510,6 @@ impl App {
                 self.reset_edits();
             }
         });
-        ui.small(format!(
-            "live {live}, inserted {inserted} | \
-             DynamicKdTree: {pending} pending, {tombstones} tombstones, {rebuilds} rebuilds."
-        ));
     }
 }
 
@@ -567,6 +528,30 @@ fn fmt_build(r: &RunResult) -> String {
     } else {
         fmt_dur(r.build_time)
     }
+}
+
+/// Label of the memory row in the result section.
+const MEMORY_ROW: &str = "memory";
+
+/// Memory estimate; the asterisk of DynamicKdTree is explained on hover.
+fn memory_label(ui: &mut egui::Ui, r: &RunResult) {
+    let label = ui.monospace(fmt_mem(r));
+    if r.kind.memory_includes_points() {
+        label.on_hover_text("includes its own copy of the points");
+    }
+}
+
+/// Bold monospace text. egui ships no bold font, so the text is painted a
+/// second time, shifted by a fraction of a pixel.
+fn bold_monospace(ui: &mut egui::Ui, text: &str) {
+    let label = ui.label(RichText::new(text).monospace().strong());
+    ui.painter().text(
+        label.rect.min + egui::vec2(0.7, 0.0),
+        egui::Align2::LEFT_TOP,
+        text,
+        egui::TextStyle::Monospace.resolve(ui.style()),
+        ui.visuals().strong_text_color(),
+    );
 }
 
 fn fmt_mem(r: &RunResult) -> String {
