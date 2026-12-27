@@ -104,6 +104,8 @@ Compares exact k-NN on `BruteForce`, `UniformGrid`, and `KdTree` for `k = 1, 8, 
 - `build_us`: median of 5 builds, in microseconds (the older suites report `build_ms`). Each index is built once per dataset, so the value repeats across rows.
 - `nodes_visited`: scanned grid cells, including empty ones, or visited tree nodes. The two are not the same unit of work.
 
+Read `query_us_p95` next to the median: on `multi-density` / `dense`, the 4 Å grid is close to `KdTree` at the median, but its slowest queries (p95) take 2 to 5 times as long as those of `KdTree`. Work counts repeat exactly between runs; index ratios within about 10% of 1 can flip, and absolute times shift with the CPU clock.
+
 ### Contact graph suite (`contact_graph.csv`)
 
 Columns: `dataset,n,contact_radius,index,params,build_ms,query_ms,num_edges,avg_degree,max_degree,num_components,largest_component,dist_sq_calls,nodes_visited,matches_brute`
