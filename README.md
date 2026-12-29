@@ -1,8 +1,8 @@
 # Protein Pocket Analyzer
 
-High-throughput 3D spatial indexing and exact nearest-neighbor search in Rust, benchmarked across synthetic distributions (`10³` to `10⁶` points) and real RCSB protein structures (`1HSG` to `4V5D`, up to `296,042` atoms).
+This Rust crate implements and benchmarks four 3D spatial indices (`BruteForce`, `UniformGrid`, `KdTree`, and `DynamicKdTree`) for fixed-radius queries, exact `k`-NN, and atomic contact graphs on synthetic clouds (`10³` to `10⁶` points) and real RCSB protein structures (`1HSG` to `4V5D`, up to `296,042` atoms).
 
-Developed as a two-person final project for **Data Structures and Algorithms (`IT013IU`, HCMIU – VNU-HCM)**, earning **90/100 (2nd highest in the class)**.
+Built as a two-person final project for **Data Structures and Algorithms (`IT013IU`, HCMIU – VNU-HCM)**, where it scored **90/100 (second highest in the class)**.
 
 - **Interactive Slide Deck:** [presentation/presentation.html](./presentation/presentation.html) (Quarto Reveal.js deck with 14 embedded interactive steppers and live benchmark charts; also hosted at [dsa-pocket.hoangqtran.com](https://dsa-pocket.hoangqtran.com)).
 - **Verification:** `103` passing headless tests (`cargo test --no-default-features --all-targets`); every benchmark query asserts exact set- and order-parity (`matches_brute = true`) against `BruteForce`.
@@ -35,10 +35,10 @@ This repository is a two-person co-authored project (`78` commits total):
 
 Four spatial indices implement the shared `SpatialIndex` trait (`src/index.rs`):
 
-1. **`BruteForce`** (`src/brute.rs`) — linear scan baseline and correctness oracle.
-2. **`UniformGrid`** (`src/grid.rs`) — 2-pass counting-sort Compressed Sparse Row (CSR) layout, AABB corner pruning for fixed-radius queries, and ring-expanding Max-Heap `k`-NN.
-3. **`KdTree`** (`src/kdtree.rs`) — flat `Vec<KdNode>` arena, `LongestSpread` / `Cyclic` split policies, `select_nth_unstable_by` median partitioning, near-first traversal, and bounded Max-Heap exact `k`-NN.
-4. **`DynamicKdTree`** (`src/dynamic_kdtree.rs`) — `O(1)` uncompacted inserts (`pending[]`) and deletes (tombstone flags + LIFO ID recycling) with automatic compaction at `|pending| ≥ max(⌊√live⌋, 64)` or `tombstones ≥ max(25%·tree_len, 64)`.
+1. **`BruteForce`** (`src/brute.rs`): linear scan baseline and correctness oracle.
+2. **`UniformGrid`** (`src/grid.rs`): 2-pass counting-sort Compressed Sparse Row (CSR) layout, AABB corner pruning for fixed-radius queries, and ring-expanding Max-Heap `k`-NN.
+3. **`KdTree`** (`src/kdtree.rs`): flat `Vec<KdNode>` arena, `LongestSpread` / `Cyclic` split policies, `select_nth_unstable_by` median partitioning, near-first traversal, and bounded Max-Heap exact `k`-NN.
+4. **`DynamicKdTree`** (`src/dynamic_kdtree.rs`): `O(1)` uncompacted inserts (`pending[]`) and deletes (tombstone flags + LIFO ID recycling) with automatic compaction at `|pending| ≥ max(⌊√live⌋, 64)` or `tombstones ≥ max(25%·tree_len, 64)`.
 
 All four indices reject non-finite coordinates during construction or insertion. Negative radii, `NaN` radii, and non-finite query points return empty results with zero distance evaluations.
 

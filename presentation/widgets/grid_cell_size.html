@@ -214,7 +214,7 @@ function bars(svg, o) {
       $('#gc-cells').textContent = nc; $('#gc-chk').textContent = chk; $('#gc-hit').textContent = hit;
       const m = $('#gc-msg');
       if (ratio <= 0.5) m.innerHTML = '<strong style="color:var(--amber)">Cells too small:</strong> the ball touches <strong>' + nc + '</strong> cells (in 3D: up to 729 at r/4), mostly empty. Time is spent probing cell offsets.';
-      else if (ratio === 1) m.innerHTML = '<strong style="color:var(--teal)">Sweet spot (s = r):</strong> only <strong>' + nc + '</strong> cells and <strong>' + chk + '</strong> candidate checks — both cell-loop and distance-check costs stay low.';
+      else if (ratio === 1) m.innerHTML = '<strong style="color:var(--teal)">Sweet spot (s = r):</strong> only <strong>' + nc + '</strong> cells and <strong>' + chk + '</strong> candidate checks. Both cell-loop and distance-check costs stay low.';
       else m.innerHTML = '<strong style="color:var(--blue)">Cells too large:</strong> only <strong>' + nc + '</strong> cell' + (nc > 1 ? 's' : '') + ' visited, but they hold <strong>' + chk + '</strong> points while only <strong>' + hit + '</strong> are hits.';
     }
     function chartDraw() {

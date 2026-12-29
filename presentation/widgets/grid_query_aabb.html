@@ -100,10 +100,10 @@ table.ed th.n, table.ed td.n { text-align: right; font-family: var(--mono); whit
           <div class="stat-item"><div class="k">Hits found (k)</div><div class="v" id="gq-hit" style="color:var(--teal)">0</div></div>
         </div>
         <div class="note-block blue">
-          <strong>1. Bounding-box stencil:</strong> inspect only cells intersecting <span class="mono">[q − r, q + r]</span> — at most <span class="mono">(2r/s + 1)<sup>d</sup></span> cells.
+          <strong>1. Bounding-box stencil:</strong> inspect only cells intersecting <span class="mono">[q − r, q + r]</span>, at most <span class="mono">(2r/s + 1)<sup>d</sup></span> cells.
         </div>
         <div class="note-block amber">
-          <strong>2. AABB corner pruning:</strong> compute squared gap from <span class="mono">q</span> to each cell's nearest corner (<span class="mono">Σ max(lo − q, 0, q − hi)²</span>); if <span class="mono">&gt; r²</span>, skip the entire cell. Crucial in 3D where a cube has ~1.9× the volume of its inscribed sphere.
+          <strong>2. AABB corner pruning:</strong> compute squared gap from <span class="mono">q</span> to each cell's nearest corner (<span class="mono">Σ max(lo − q, 0, q − hi)²</span>); if <span class="mono">&gt; r²</span>, skip the cell. In 3D a cube has ~1.9× the volume of its inscribed sphere.
         </div>
         <div class="note-block">
           <strong>3. Expected O(1 + k):</strong> with <span class="mono">s ≈ r</span> and bounded atomic density, both cell count and points-per-cell stay constant regardless of <span class="mono">n</span>.

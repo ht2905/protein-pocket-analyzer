@@ -1,9 +1,9 @@
 ---
 title: "3D Spatial Indexing for Protein Pockets"
-subtitle: "Brute Force, CSR UniformGrid + AABB Pruning, Adaptive KD-Trees, Bounded Max-Heap k-NN, and Dynamic Updates"
+subtitle: "BruteForce, UniformGrid, KD-Tree, Max-Heap k-NN, and DynamicKdTree"
 author:
-  - "Trần Quốc Hoàng · KD-Tree, Max-Heap k-NN, DynamicKdTree & Benchmarks"
-  - "Nguyễn Phước Lộc · UniformGrid + AABB Pruning, Rust Architecture & Benchmarks"
+  - "Trần Quốc Hoàng (BTBTWE24036)"
+  - "Nguyễn Phước Lộc (ITCSIU24051)"
 date: "2026-12-28"
 format:
   revealjs:
@@ -27,20 +27,20 @@ title-slide-attributes:
   data-background-repeat: "no-repeat"
 ---
 
-## Problem setup & CSR UniformGrid {.section-slide}
+## Problem setup and UniformGrid {.section-slide}
 
 [Part 1 · UniformGrid & AABB Pruning]{.eyebrow}
 
-Given *n* 3D atomic coordinates, answer fixed-radius and *k*-NN queries in local time *O*(1 + *k*) rather than scanning all *n* points.
+Given *n* points in 3D, find every point within distance *r* of a query point in *O*(1 + *k*) local work instead of scanning all *n* points.
 
 ## Radius search checks every point under BruteForce (O(n))
 
 ::: {.eyebrow-row}
-[[1. UniformGrid]{.crumb-active} · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[[1. UniformGrid]{.crumb-active} · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ::: {.rule-strip}
-Find every point within `dx² + dy² + dz² ≤ r²`; `BruteForce` scans all `n` points (`503 µs` at `n = 10⁶`) and serves as our exactness oracle.
+Return every point with `dx² + dy² + dz² ≤ r²`. `BruteForce` scans all `n` points (`503 µs` at `n = 10⁶`) and acts as our correctness oracle.
 
 [O(n) query · O(1) space]{.rule-cost}
 :::
@@ -48,21 +48,21 @@ Find every point within `dx² + dy² + dz² ≤ r²`; `BruteForce` scans all `n`
 <iframe class="widget-frame compact" src="widgets/brute_force_scan.html?embed=1&bg=alabaster" title="Interactive BruteForce Scan Baseline" loading="lazy"></iframe>
 
 ::: {.slide-note}
-Every spatial index in the suite asserts exact set- and order-parity (`matches_brute = true`) against `BruteForce`.
+Every spatial index in the suite is checked for exact set- and order-parity (`matches_brute = true`) against `BruteForce`.
 :::
 
 ::: {.notes}
-Contract: coordinates are given once, queries arrive many times, and every answer must be exact. Comparing squared distances avoids square roots. At n = 1,000,000, BruteForce checks 1,000,000 distances (~503 µs/query). Our goal is to make query work depend on the output size k rather than n.
+Contract: coordinates are given once, queries arrive many times, and every answer must be exact. Comparing squared distances avoids square roots. At n = 1,000,000, BruteForce checks 1,000,000 distances (~503 µs/query). The goal is to make query work depend on output size k instead of n.
 :::
 
 ## UniformGrid packs cells into two flat CSR arrays in O(n + C)
 
 ::: {.eyebrow-row}
-[[1. UniformGrid]{.crumb-active} · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[[1. UniformGrid]{.crumb-active} · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ::: {.rule-strip}
-Map each point to `cell(p) = ⌊(p − min) / s⌋`; a 2-pass counting sort builds `cell_start[]` and `atom_ids[]` with zero per-cell heap lists.
+Map each point to `cell(p) = ⌊(p − min) / s⌋`. A two-pass counting sort builds `cell_start[]` and `atom_ids[]` with no per-cell heap lists.
 
 [O(n + C) build · n + C + 1 ints]{.rule-cost}
 :::
@@ -74,17 +74,17 @@ Click any cell to pin its contiguous slice `atom_ids[cell_start[c] .. cell_start
 :::
 
 ::: {.notes}
-Instead of allocating one Vec per cell, Pass 1 counts points per cell, prefix sum computes each cell's starting offset, and Pass 2 scatters atom IDs into one flat array (Compressed Sparse Row / counting sort). Later queries read each cell as a single cache-friendly contiguous slice.
+Instead of allocating one Vec per cell, Pass 1 counts points per cell, prefix sum computes each cell's starting offset, and Pass 2 scatters atom IDs into one flat array (Compressed Sparse Row / counting sort). Later queries read each cell as one contiguous slice.
 :::
 
 ## Grid queries scan overlapping cells and prune corners via AABB
 
 ::: {.eyebrow-row}
-[[1. UniformGrid]{.crumb-active} · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[[1. UniformGrid]{.crumb-active} · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ::: {.rule-strip}
-Only cells intersecting `[q − r, q + r]` can hold hits; AABB pruning skips any corner cell whose nearest point lies farther than `r`.
+Only cells intersecting `[q − r, q + r]` can hold hits. AABB pruning skips any corner cell whose nearest point lies farther than `r`.
 
 [O(1 + k) expected (s ≈ r)]{.rule-cost}
 :::
@@ -102,7 +102,7 @@ Drag the blue query dot and toggle AABB corner pruning. The bounding box [q-r, q
 ## Cell size s = r balances empty-cell probes against wasted checks
 
 ::: {.eyebrow-row}
-[[1. UniformGrid]{.crumb-active} · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[[1. UniformGrid]{.crumb-active} · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ::: {.rule-strip}
@@ -124,26 +124,26 @@ Toggle s = r/4, r/2, r, 2r, 4r and switch between uniform and clustered data. Th
 ## Bounded atomic density makes UniformGrid O(1 + k) in practice
 
 ::: {.eyebrow-row}
-[[1. UniformGrid]{.crumb-active} · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[[1. UniformGrid]{.crumb-active} · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ::: {.proof-grid}
 ::: {.proof-block}
 [1. Constant Stencil [(2r/s + 1)³ = 27 cells]{.proof-bound}]{.proof-title}
 
-With `s = r`, the query box overlaps at most `3` cells per axis (`3³ = 27` in 3D) — independent of total point count `n`.
+With `s = r`, the query box overlaps at most `3` cells per axis (`3³ = 27` in 3D), independent of total point count `n`.
 :::
 
 ::: {.proof-block .ochre}
 [2. Bounded Atomic Density [ρ · s³ points/cell]{.proof-bound}]{.proof-title}
 
-Steric exclusion prevents atoms from overlapping, capping local density `ρ`. Each cell holds `~ρ·s³` points regardless of `n` → **`O(1 + k)`** expected work.
+Steric exclusion prevents atoms from overlapping, which caps local density `ρ`. Each cell holds `~ρ·s³` points regardless of `n`, giving **`O(1 + k)`** expected work.
 :::
 
 ::: {.proof-block .warn}
 [3. Worst Case [O(n) adversarial]{.proof-bound}]{.proof-title}
 
-If all `n` points clump into a single cell (skewed clusters with no steric bound), the grid degrades to a linear scan of all `n` points.
+If all `n` points clump into one cell (skewed clusters with no steric bound), the grid degrades to a linear scan of all `n` points.
 :::
 
 ::: {.proof-block}
@@ -154,23 +154,23 @@ If all `n` points clump into a single cell (skewed clusters with no steric bound
 :::
 
 ::: {.slide-note}
-Both `BruteForce` and `UniformGrid` share an `O(n)` worst case; bounded physical density is what makes `UniformGrid` constant-work on proteins (`results/scaling.csv`, `results/real.csv`).
+Both `BruteForce` and `UniformGrid` have an `O(n)` worst case; bounded physical density is why `UniformGrid` stays constant-work on proteins (`results/scaling.csv`, `results/real.csv`).
 :::
 
 ::: {.notes}
-Walk through the proof: 27 cells × bounded density ρ·s³ = O(1 + k) expected, independent of n. Highlight that worst-case Big-O alone misses the story — real proteins satisfy bounded atomic density, giving ~1,528× wall-clock speedup on 4V5D (296,042 atoms).
+Walk through the proof: 27 cells × bounded density ρ·s³ = O(1 + k) expected, independent of n. Worst-case Big-O alone misses the story: real proteins satisfy bounded atomic density, giving ~1,528× wall-clock speedup on 4V5D (296,042 atoms).
 :::
 
-## From fixed grids to adaptive 3D trees {.section-slide}
+## Static KD-Tree {.section-slide}
 
 [Part 2 · Static KD-Tree]{.eyebrow}
 
-Fixed grids assume uniform density and a known radius. A KD-Tree places each cut on the actual points, so it handles skewed shapes, changing radii, and exact *k*-NN.
+Fixed grids assume uniform density and a fixed radius. A KD-Tree places each split on the points themselves, so it handles skewed shapes, changing radii, and exact *k*-NN.
 
 ## KD-Tree cuts the widest point spread at the median
 
 ::: {.eyebrow-row}
-[1. UniformGrid · [2. KD-Tree]{.crumb-active} · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[1. UniformGrid · [2. KD-Tree]{.crumb-active} · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ::: {.rule-strip}
@@ -195,7 +195,7 @@ Walk through Splits #1–#3 on three key points:
 ## Quickselect finds the median in O(n) without sorting
 
 ::: {.eyebrow-row}
-[1. UniformGrid · [2. KD-Tree]{.crumb-active} · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[1. UniformGrid · [2. KD-Tree]{.crumb-active} · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ::: {.rule-strip}
@@ -211,14 +211,14 @@ Rust's `select_nth_unstable_by` uses **introselect** (falls back to median-of-me
 :::
 
 ::: {.notes}
-1. Emphasize the contrast: Binary Search cannot run on unsorted coordinates; full QuickSort recurses into both halves (O(n log n) per split -> O(n log² n) build).
+1. Contrast: Binary Search cannot run on unsorted coordinates; full QuickSort recurses into both halves (O(n log n) per split -> O(n log² n) build).
 2. Quickselect discards the wrong half every round: 5 + 3 + 1 = 9 checks.
 :::
 
 ## Range query descends near-first and prunes by wall distance
 
 ::: {.eyebrow-row}
-[1. UniformGrid · [2. KD-Tree]{.crumb-active} · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[1. UniformGrid · [2. KD-Tree]{.crumb-active} · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 
 [6-point cloud: 6 → 4 checks]{.scorecard}
 :::
@@ -238,13 +238,13 @@ Visit `q`'s side of the split plane first; on backtrack, skip the far subtree wh
 ::: {.notes}
 1. Step straight to Leaf A2 (hit, d² = 1.50 <= 6.76), then backtrack to y = 9.5: |6.5 - 9.5| = 3.0 > 2.6 -> prune A4 in O(1).
 2. Backtrack across x = 8.5 (Δ = 2.0 <= 2.6) to catch A0, then prune A3 (Δ = 8.0 > 2.6).
-3. Zero false negatives — exact parity with BruteForce.
+3. Zero false negatives: exact parity with BruteForce.
 :::
 
 ## Why KD-Tree build is O(n log n) and local queries stay fast
 
 ::: {.eyebrow-row}
-[1. UniformGrid · [2. KD-Tree]{.crumb-active} · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[1. UniformGrid · [2. KD-Tree]{.crumb-active} · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ::: {.proof-grid}
@@ -276,7 +276,7 @@ If `r` spans the whole cloud, or `Cyclic` cuts form thin pencil leaves that ever
 :::
 
 ::: {.notes}
-Plain-English spoken proofs (keep the exact recurrences ready only if asked):
+Plain-English spoken proofs (keep exact recurrences ready only if asked):
 1. Quickselect: throwing away half every pass gives n + n/2 + n/4 + ... < 2n = O(n). Rust's introselect guarantees O(n) worst-case.
 2. Build: log2(n/B) levels × O(n) total work per level = O(n log n).
 3. Range query: tight radius skips almost all branches -> O(log n + k). Lee & Wong (1977): a plane hits at most 4 of 8 octants after 3 axis cuts -> T(n) = 4T(n/8) + O(1) = O(n^(2/3)).
@@ -285,7 +285,7 @@ Plain-English spoken proofs (keep the exact recurrences ready only if asked):
 ## LongestSpread cuts needle query work 3.3× over Cyclic
 
 ::: {.eyebrow-row}
-[1. UniformGrid · [2. KD-Tree]{.crumb-active} · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[1. UniformGrid · [2. KD-Tree]{.crumb-active} · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ![](figures/fig-06_ablation-needle.svg)
@@ -295,19 +295,19 @@ Synthetic 100:1 needle (`n = 100,000`, `r = 4 Å`, leaf `B = 16`, 200 queries, `
 :::
 
 ::: {.notes}
-Cyclic blindly slices the skinny y and z axes of a 100:1 needle, creating long pencils that every query sphere intersects. LongestSpread slices the longest spread first, keeping boxes cube-like and cutting work 3.3×.
+Cyclic slices the skinny y and z axes of a 100:1 needle and produces long thin leaves that every query sphere intersects. LongestSpread cuts the longest axis first, keeps boxes cube-like, and cuts work 3.3×.
 :::
 
-## Bounded Max-Heap & Exact *k*-NN {.section-slide}
+## Bounded Max-Heap and exact *k*-NN {.section-slide}
 
 [Part 3 · Max-Heap + k-NN]{.eyebrow}
 
-A size-*k* Max-Heap turns exact *k*-NN into a shrinking-radius search, which is where KD-Tree outperforms UniformGrid.
+A size-*k* Max-Heap turns exact *k*-NN into a shrinking-radius search.
 
 ## A size-k Max-Heap tracks the #k worst neighbor in O(1)
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · [3. Max-Heap & k-NN]{.crumb-active} · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[1. UniformGrid · 2. KD-Tree · [3. Max-Heap & k-NN]{.crumb-active} · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ::: {.rule-strip}
@@ -323,7 +323,7 @@ A Min-Heap puts `#1` closest on top, which cannot test whether a new point beats
 :::
 
 ::: {.notes}
-Explain why a MAX-heap finds the k SMALLEST distances:
+Why a MAX-heap finds the k SMALLEST distances:
 - A Min-Heap puts #1 closest on top, which does not tell you whether a new point beats #k.
 - A Max-Heap puts #k (the largest of the k best) at heap[0]: O(1) peek to reject (15 >= 9), O(log k) sift_down to evict (9 < 21).
 :::
@@ -331,7 +331,7 @@ Explain why a MAX-heap finds the k SMALLEST distances:
 ## KD-Tree + Max-Heap shrinks the search bubble to prune branches
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · [3. Max-Heap & k-NN]{.crumb-active} · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[1. UniformGrid · 2. KD-Tree · [3. Max-Heap & k-NN]{.crumb-active} · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 
 [6-point cloud: 6 → 4 checks]{.scorecard}
 :::
@@ -349,16 +349,16 @@ Key moment (Step 8 → 9): `A0 (4.00)` evicts `A4 (21.25)`, shrinking `r²` 5.3�
 :::
 
 ::: {.notes}
-Walk the exact mechanics:
+Walk the mechanics:
 1. Near-first descent hits Leaf #1 {A2, A4} immediately; heap fills with A4 (21.25) at root.
-2. Crossing x = 8.5 finds A0 (4.00 < 21.25), evicting A4 and shrinking r² from 21.25 to 4.00.
-3. Backtracking to x = 9.5 checks Δ² = (6.5 - 9.5)² = 9.00 > 4.00 -> prunes Leaf #4 completely!
+2. Crossing x = 8.5 finds A0 (4.00 < 21.25), evicts A4, and shrinks r² from 21.25 to 4.00.
+3. Backtracking to x = 9.5 checks Δ² = (6.5 - 9.5)² = 9.00 > 4.00 -> prunes Leaf #4 completely.
 :::
 
 ## Why KD-Tree + Max-Heap beats sorting and grids on exact k-NN
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · [3. Max-Heap & k-NN]{.crumb-active} · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Guide]{}
+[1. UniformGrid · 2. KD-Tree · [3. Max-Heap & k-NN]{.crumb-active} · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 | Method | Time complexity | Extra space | Rough ops (`n = 100k`, `k = 10`) |
@@ -394,16 +394,16 @@ Proof points:
 - Why does UniformGrid struggle on k-NN? A grid has no fixed r, so it must expand empty 3D cell shells until k points are found, or scan overpacked cells in skewed clusters.
 :::
 
-## Dynamic edits & contact-graph application {.section-slide}
+## Dynamic KD-Tree and contact graphs {.section-slide}
 
 [Part 4 · Dynamic KD-Tree & Union-Find]{.eyebrow}
 
-`O(1)` uncompacted inserts and deletes with stable external IDs, plus an all-pairs contact-graph application powered by Union-Find.
+Buffered inserts and tombstones keep edits `O(1)` until compaction; all-pairs radius queries feed a Union-Find contact graph.
 
 ## ID Handler, tombstones, and pending buffer defer rebuilds
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · [4. Dynamic & DSU]{.crumb-active} · 5. Benchmarks · 6. Rust & Guide]{}
+[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · [4. Dynamic & DSU]{.crumb-active} · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ::: {.rule-strip}
@@ -419,8 +419,8 @@ Demo caps: `pending = 3`, `tombstones = 2`. Production compacts at `pending ≥ 
 :::
 
 ::: {.notes}
-Three core design choices:
-1. slot_loc[id] gives O(1) direct jump for remove(id): either flip tree_alive[li] = false, or O(1) swap_remove in pending[] and fix the moved tail's slot_loc.
+Three design choices:
+1. slot_loc[id] gives O(1) direct jump for remove(id): flip tree_alive[li] = false, or O(1) swap_remove in pending[] and fix the moved tail's slot_loc.
 2. LIFO free stack recycles external IDs so points[] stays bounded, while alive=false prevents collisions with dead tree entries.
 3. Step 6 rebuild() packs live points into a fresh balanced KD-Tree while callers' external IDs [0, 2, 4] stay unchanged.
 :::
@@ -428,7 +428,7 @@ Three core design choices:
 ## Spreading the rebuild cost: DynamicKdTree amortized bounds
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · [4. Dynamic & DSU]{.crumb-active} · 5. Benchmarks · 6. Rust & Guide]{}
+[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · [4. Dynamic & DSU]{.crumb-active} · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ::: {.proof-grid}
@@ -465,11 +465,11 @@ Amortized asymmetry:
 ## Contact graph + Union-Find runs one radius query per atom
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · [4. Dynamic & DSU]{.crumb-active} · 5. Benchmarks · 6. Rust & Guide]{}
+[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · [4. Dynamic & DSU]{.crumb-active} · 5. Benchmarks · 6. Rust & Summary]{}
 :::
 
 ::: {.rule-strip}
-Run one `r = 4 Å` query per atom to emit non-covalent edges, then group connected components via Union-Find (rank + path compression).
+Run one `r = 4 Å` query per atom to find contacts, then merge connected components with Union-Find (rank + path compression).
 
 [O(n · T_query + E · α(n))]{.rule-cost}
 :::
@@ -477,23 +477,23 @@ Run one `r = 4 Å` query per atom to emit non-covalent edges, then group connect
 <iframe class="widget-frame compact" src="widgets/contact_graph_dsu.html?embed=1&bg=alabaster" title="Interactive Contact Graph and Union-Find Stepper" loading="lazy"></iframe>
 
 ::: {.slide-note}
-On `4V5D` (`296,042` atoms), `UniformGrid` finds `2,027,013` contacts in `~150 ms`; `BruteForce` (`O(n²)`) is infeasible on large complexes (`results/contact_graph.csv`).
+On `4V5D` (`296,042` atoms), `UniformGrid` finds `2,027,013` contacts in `~148 ms`; `BruteForce` (`O(n²)`) was skipped on large complexes (`results/contact_graph.csv`).
 :::
 
 ::: {.notes}
-Union-Find with union by rank and path compression runs in O(α(n)) per edge, so total runtime is completely dominated by the n radius queries. All edge lists and component counts are verified identical across BruteForce (n <= 10,000), UniformGrid, and KdTree.
+Union-Find with union by rank and path compression runs in O(α(n)) per edge, so total runtime is dominated by the n radius queries. Edge lists and component counts match across BruteForce (n <= 10,000), UniformGrid, and KdTree.
 :::
 
-## Benchmarks across synthetic and real proteins {.section-slide}
+## Benchmarks {.section-slide}
 
 [Part 5 · Benchmarks]{.eyebrow}
 
-Oracle-verified single-threaded `--release` benchmarks from `1,000` to `1,000,000` synthetic points and four real RCSB protein structures (`1HSG` → `4V5D`).
+Single-threaded `--release` runs on `1,000` to `1,000,000` synthetic points and four RCSB protein structures (`1HSG` to `4V5D`).
 
 ## Scaling from 1,000 to 1,000,000 points: flat local work vs. O(n)
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · [5. Benchmarks]{.crumb-active} · 6. Rust & Guide]{}
+[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · [5. Benchmarks]{.crumb-active} · 6. Rust & Summary]{}
 :::
 
 ::: {.rule-strip}
@@ -509,17 +509,17 @@ Source: `results/scaling.csv` (`--release`, single thread, `AMD Ryzen AI 7 H 450
 :::
 
 ::: {.notes}
-Toggle distribution (uniform, clustered, elongated rod), metric (hardware-independent dist² checks vs median latency µs), and radius (r = 4 vs 8 Å). On bounded-density clouds, UniformGrid with s = r leads wall-clock time while KdTree overtakes it in distance checks at larger r.
+Toggle distribution (uniform, clustered, elongated rod), metric (dist² checks vs median latency µs), and radius (r = 4 vs 8 Å). On bounded-density clouds, UniformGrid with s = r leads wall-clock time while KdTree overtakes it in distance checks at larger r.
 :::
 
 ## Real proteins up to 296,042 atoms confirm bounded density
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · [5. Benchmarks]{.crumb-active} · 6. Rust & Guide]{}
+[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · [5. Benchmarks]{.crumb-active} · 6. Rust & Summary]{}
 :::
 
 ::: {.rule-strip}
-Across a `190×` atom-count span (`1HSG` → `4V5D`), local contact work stays flat (`33–42` checks at `r = 4 Å`), confirming physical steric bounds.
+Across a `190×` atom-count span (`1HSG` → `4V5D`), local contact work stays flat (`33–42` checks at `r = 4 Å`) because steric exclusion caps atomic density.
 
 [1,528× faster on 4V5D]{.rule-cost}
 :::
@@ -531,17 +531,17 @@ Source: `results/real.csv`. Extra RAM on `4V5D` (`296,042` atoms): `KdTree` stay
 :::
 
 ::: {.notes}
-Switch r across 4, 6, 8, 10, 12 Å. On real globular proteins, both indices scale independently of total atom count, with UniformGrid slightly ahead in wall-clock time (1.0×–2.6× faster than KdTree) while KdTree uses fewer distance checks from r = 10 Å upward.
+Switch r across 4, 6, 8, 10, 12 Å. On real globular proteins, both indices scale independently of total atom count. UniformGrid is 1.0×–2.6× faster than KdTree in wall-clock time, while KdTree does fewer distance checks from r = 10 Å upward.
 :::
 
 ## Which index wins depends on density and query type
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · [5. Benchmarks]{.crumb-active} · 6. Rust & Guide]{}
+[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · [5. Benchmarks]{.crumb-active} · 6. Rust & Summary]{}
 :::
 
 ::: {.rule-strip}
-There is no single winner: bounded even density favors `UniformGrid`; extreme skewed clusters, sparse voids, and exact *k*-NN favor `KdTree`.
+Bounded even density favors `UniformGrid`. Extreme skewed clusters, sparse voids, and exact *k*-NN favor `KdTree`.
 
 [2×–69× KdTree edge on skew]{.rule-cost}
 :::
@@ -553,13 +553,13 @@ Source: `results/radius_sweep.csv` and `results/knn_compare.csv` (`n = 100,000` 
 :::
 
 ::: {.notes}
-Switch between radius search and exact k-NN, and compare uniform/clustered against the extreme dense-cluster dataset. A single global cell size cannot fit both an overpacked cluster and empty space, whereas KD-Tree adapts its split planes to local point density.
+Switch between radius search and exact k-NN, and compare uniform/clustered against the extreme dense-cluster dataset. One global cell size cannot fit both an overpacked cluster and empty space, whereas KD-Tree adapts its split planes to local point density.
 :::
 
 ## On exact k-NN, KD-Tree runs 5×–69× faster than UniformGrid {.tight-kpi-chart}
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · [5. Benchmarks]{.crumb-active} · 6. Rust & Guide]{}
+[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · [5. Benchmarks]{.crumb-active} · 6. Rust & Summary]{}
 :::
 
 ::: {.kpi-strip}
@@ -589,61 +589,61 @@ Source: `results/knn_compare.csv` (`--release`, `matches_brute = true` on every 
 :::
 
 ::: {.notes}
-Point directly at the two failure modes of UniformGrid on exact k-NN:
+Two failure modes of UniformGrid on exact k-NN:
 1. Overpacked dense clusters (`extreme`): 90% of points pile into a few cells -> UniformGrid checks 10,552 distances vs 58 for KdTree (69× slower).
 2. Sparse voids (`4V5D` ribosome, `multi-density`): UniformGrid expands thousands of empty cell shells -> 4.7× slower median, 7.6× worse p95, and 1.9× more memory (3.6 vs 1.9 MiB) for empty cell offsets.
 :::
 
-## Systems architecture & takeaways {.section-slide}
+## Why Rust, GUI demo, and summary {.section-slide}
 
-[Part 6 · Why Rust, Live GUI & Synthesis]{.eyebrow}
+[Part 6 · Implementation & Summary]{.eyebrow}
 
-Why Rust fits flat cache-friendly spatial structures, how the interactive `eframe` viewer exposes search traces, and when to pick each index.
+Memory layout, `SpatialIndex` generics, the `eframe` 3D viewer, and when to pick each index.
 
-## Why Rust fits flat spatial indices and noise-free benchmarks
+## Why we chose Rust
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · [6. Rust & Guide]{.crumb-active}]{}
+[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · [6. Rust & Summary]{.crumb-active}]{}
 :::
 
 ::: {.proof-grid}
 ::: {.proof-block}
 [1. Compact Flat Memory [6.7 B/atom on 4V5D]{.proof-bound}]{.proof-title}
 
-Nodes (`Vec<KdNode>`), coordinates (`Vec<[f32; 3]>`), and CSR offsets (`Vec<u32>`) live in contiguous arenas — zero object headers, zero pointer chasing.
+Nodes (`Vec<KdNode>`), coordinates (`Vec<[f32; 3]>`), and CSR offsets (`Vec<u32>`) sit in contiguous arrays with no object headers and no pointer chasing.
 :::
 
 ::: {.proof-block .ochre}
-[2. Zero-Cost Generics [trait SpatialIndex]{.proof-bound}]{.proof-title}
+[2. One Interface, Zero-Cost Generics [trait SpatialIndex]{.proof-bound}]{.proof-title}
 
-One trait drives `BruteForce`, `UniformGrid`, `KdTree`, and `DynamicKdTree`; monomorphization compiles shared oracle tests and benchmarks with zero virtual-dispatch overhead.
+One trait drives `BruteForce`, `UniformGrid`, `KdTree`, and `DynamicKdTree`. Shared tests and benchmarks compile directly for each type with no virtual-dispatch cost.
 :::
 
 ::: {.proof-block}
-[3. Compile-Time Safety [zero runtime tax]{.proof-bound}]{.proof-title}
+[3. Compile-Time Safety [checked before runtime]{.proof-bound}]{.proof-title}
 
-Spatial indices rely heavily on slice offsets and index arithmetic. Bounds checks, ownership, and borrow checking catch dangling references and races before runtime.
+Grids and trees are mostly index arithmetic. Bounds checks and ownership catch out-of-range slices and dangling references at compile or test time.
 :::
 
 ::: {.proof-block .warn}
 [4. No Garbage Collector [steady µs timings]{.proof-bound}]{.proof-title}
 
-Deterministic RAII frees buffers at scope end, eliminating GC pauses during sub-microsecond benchmark loops.
+Buffers are freed at scope end, so GC pauses do not disturb sub-microsecond benchmark loops.
 :::
 :::
 
 ::: {.slide-note}
-**Honest scope:** We do not claim Rust beats C++/Java here without a cross-language benchmark; the 1,500×–2,874× speedups in this project are **algorithmic** (`dist²` work).
+Note: We did not benchmark other languages here. The `1,500×–2,874×` speedups come from the algorithms (`dist²` work), not the language.
 :::
 
 ::: {.notes}
-Four engineering reasons Rust fits this workload: compact flat memory layout (6.7 B/atom for KdTree on 4V5D), one SpatialIndex trait with zero-cost monomorphization for oracle testing, compile-time memory safety on dense index arithmetic, and no GC pauses skewing sub-microsecond timings. Be explicit that the big gains are algorithmic, not language marketing.
+Four practical reasons Rust fits this project: flat contiguous memory (6.7 B/atom for KdTree on 4V5D), one SpatialIndex trait for shared oracle tests, compile-time safety on index arithmetic, and no GC pauses during timing loops. Be clear that we did not compare languages; the speedups are algorithmic.
 :::
 
-## Interactive 3D viewer (`eframe/egui`) exposes traces live
+## Live 3D viewer (eframe/egui)
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · [6. Rust & Guide]{.crumb-active}]{}
+[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · [6. Rust & Summary]{.crumb-active}]{}
 :::
 
 ::: {.columns}
@@ -652,51 +652,51 @@ Four engineering reasons Rust fits this workload: compact flat memory layout (6.
 :::
 
 ::: {.column width="38%"}
-[Live Inspection Workflow]{.cue-title}
+[What you can test live]{.cue-title}
 
-- **Pick any PDB/mmCIF or synthetic cloud**, choose radius `r` or `k`, and click an atom as query `q`.
-- **3D Search Trace:** highlights scanned grid cells / KD leaves and pruned subtrees directly in space.
-- **All-Index Comparison:** verifies identical hit counts alongside `dist²` work and build break-even.
-- **Dynamic Panel:** insert/delete atoms interactively and watch pending-buffer and tombstone rebuilds trigger.
+- Load any PDB/mmCIF file or synthetic cloud, set `r` or `k`, and click an atom as `q`.
+- Toggle the 3D search trace to see scanned grid cells, KD leaves, and pruned subtrees.
+- Compare all four indices side by side: identical hits, different `dist²` work and break-even counts.
+- Insert or delete atoms in `DynamicKdTree` until pending or tombstone rebuilds trigger.
 :::
 :::
 
 ::: {.slide-note}
-Launch locally with `cargo run --release --bin gui` (feature-gated behind `default = ["gui"]` so headless CI runs cleanly with `--no-default-features`).
+Run locally with `cargo run --release --bin gui` (gated behind `default = ["gui"]` so headless CI runs with `--no-default-features`).
 :::
 
 ::: {.notes}
-Walk through the GUI capabilities: load a real PDB/mmCIF structure or synthetic distribution, toggle 3D search traces, compare all indices side-by-side (same hits, drastically different dist² work), and test DynamicKdTree rebuilds live.
+Walk through the GUI: load a real PDB/mmCIF structure or synthetic distribution, toggle 3D search traces, compare all four indices side by side (same hits, different dist² work), and test DynamicKdTree rebuilds live.
 :::
 
 ## When to choose UniformGrid vs. KD-Tree vs. DynamicKdTree {.guide-slide}
 
 ::: {.eyebrow-row}
-[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · [6. Rust & Guide]{.crumb-active}]{}
+[1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · [6. Rust & Summary]{.crumb-active}]{}
 :::
 
-| Workload | Winner | Quantitative reason (`--release` verified) |
+| Workload | Winner | Measured reason (`--release`) |
 | :--- | :--- | :--- |
-| **Static uniform-density cloud, fixed `r = 4–12 Å`** | **`UniformGrid`** | Bounded local density keeps cube population flat; `O(1)` CSR lookup wins **42/44** main scaling/real settings (`1,528×` on `4V5D`) |
+| **Static uniform-density cloud, fixed `r = 4–12 Å`** | **`UniformGrid`** | Bounded density keeps cube counts flat; `O(1)` CSR lookup wins **42/44** scaling/real settings (`1,528×` on `4V5D`) |
 | **Exact *k*-NN** (skewed density or sparse voids) | **`KdTree`** (`LongestSpread`) | **10×–69×** faster on `extreme`, **4.7×** faster + **1.9×** less RAM on `4V5D` sparse |
 | **Elongated / skewed shapes or large variable `r`** | **`KdTree`** (`LongestSpread`) | **3.3×** fewer checks on `needle`; handles `r = 20 Å` without rebuilding (`30.5 vs 40.9 µs` vs tuned grid) |
 | **Mostly static 3D cloud + occasional edits** | **`DynamicKdTree`** | `O(1)` uncompacted insert/delete; `10/10/80` at `n₀ = 100k`: **3 rebuilds**, **5.1 µs**/op amortized (`~300×` cheaper than rebuilding per edit) |
 
 ::: {.guide-note}
-**Takeaway:** Same `O(n)` worst case, very different typical case. Neither index wins everywhere — `UniformGrid` builds faster (`1.8` vs `5.1 ms` at `n = 100k`) and wins fixed-radius bounded-density clouds; `KdTree` wins exact *k*-NN, skewed geometry, variable radii, and sparse bounding boxes.
+Same `O(n)` worst case, very different typical case. `UniformGrid` builds faster (`1.8` vs `5.1 ms` at `n = 100k`) and wins fixed-radius bounded-density clouds; `KdTree` wins exact *k*-NN, skewed geometry, variable radii, and sparse bounding boxes.
 :::
 
 ::: {.notes}
-Final synthesis:
+Summary:
 - Fixed-radius globular proteins -> UniformGrid.
-- Exact k-NN, skewed/elongated geometry, large variable radius, or memory-tight large boxes -> KdTree.
-- In-place local edits (ligand repositioning / side-chain swaps) -> DynamicKdTree.
-- All results oracle-verified against BruteForce across 103 headless tests.
+- Exact k-NN, skewed/elongated geometry, large variable radius, or sparse boxes -> KdTree.
+- In-place local edits (ligand placement / side-chain swaps) -> DynamicKdTree.
+- All outputs match BruteForce across 103 headless tests.
 :::
 
 ## Backup slides {.section-slide visibility="uncounted"}
 
-Complete complexity matrix and radius-sweep wins.
+Complexity summary and radius-sweep table.
 
 ## Full complexity matrix (all 4 structures & Max-Heap k-NN) {.backup-slide visibility="uncounted"}
 
@@ -708,7 +708,7 @@ Complete complexity matrix and radius-sweep wins.
 | `DynamicKdTree` | `O(n log n)` | `KdTree` + `O(√n)` pending | — | Ins `O(1)` / `O(√n log n)`; Del `O(1)` / `O(log n)` | `O(n)` (`37 B/pt` + tree) |
 
 ::: {.slide-note}
-All indices assert exact output parity against `BruteForce` (`matches_brute = true`). `KdTree::build` uses `LongestSpread` + `select_nth_unstable_by` (`O(n)` worst-case introselect); `DynamicKdTree` compacts at `|pending| ≥ max(⌊√live⌋, 64)` or `tombstones ≥ max(0.25·tree_len, 64)`.
+All indices match `BruteForce` (`matches_brute = true`). `KdTree::build` uses `LongestSpread` + `select_nth_unstable_by` (`O(n)` worst-case introselect); `DynamicKdTree` compacts at `|pending| ≥ max(⌊√live⌋, 64)` or `tombstones ≥ max(0.25·tree_len, 64)`.
 :::
 
 ## Radius-sweep wins & reproducibility {.backup-slide visibility="uncounted"}

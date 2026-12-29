@@ -95,7 +95,7 @@ table.ed th.n, table.ed td.n { text-align: right; font-family: var(--mono); whit
       </div>
       <div style="display:flex;flex-direction:column;gap:12px;">
         <div class="note-block blue"><strong>Even density</strong> (uniform, clustered, real proteins): <strong>UniformGrid</strong> is fastest or within ~2.6× of KdTree.</div>
-        <div class="note-block"><strong>Extreme skewed cluster:</strong> <strong>KdTree</strong> wins — 2–3× faster on small radius and up to <strong>69× faster</strong> on exact k-NN, because a fixed cell packs thousands of points into one bucket.</div>
+        <div class="note-block"><strong>Extreme skewed cluster:</strong> <strong>KdTree</strong> wins: 2–3× faster on small radius and up to <strong>69× faster</strong> on exact k-NN, because a fixed cell packs thousands of points into one bucket.</div>
         <div class="note-block amber"><strong>No single winner:</strong> even density favors the grid; skewed density, sparse voids, and exact k-NN favor the adaptive KD-Tree.</div>
         <div style="font-size:13.5px;color:var(--muted);" id="wn-note"></div>
       </div>

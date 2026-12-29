@@ -91,7 +91,7 @@ table.ed th.n, table.ed td.n { text-align: right; font-family: var(--mono); whit
           <strong>Two-pass counting sort:</strong> Pass 1 tallies <span class="mono">count[c]</span> → prefix sum computes <span class="mono">cell_start[c]</span> → Pass 2 scatters IDs into <span class="mono">atom_ids[]</span>.
         </div>
         <div class="note-block">
-          <strong>Contiguous slice lookup:</strong> cell <em>c</em> lives at <span class="mono">atom_ids[cell_start[c] .. cell_start[c+1]]</span> — cache-friendly sequential scan in <strong>O(n + C)</strong> build and <strong>n + C + 1</strong> integers.
+          <strong>Contiguous slice lookup:</strong> cell <em>c</em> lives at <span class="mono">atom_ids[cell_start[c] .. cell_start[c+1]]</span>. Build is <strong>O(n + C)</strong> and storage is <strong>n + C + 1</strong> integers.
         </div>
       </div>
     </div>
