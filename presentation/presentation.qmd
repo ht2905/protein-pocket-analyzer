@@ -219,14 +219,12 @@ Rust's `select_nth_unstable_by` uses **introselect** (falls back to median-of-me
 
 ::: {.eyebrow-row}
 [1. UniformGrid · [2. KD-Tree]{.crumb-active} · 3. Max-Heap & k-NN · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
-
-[6-point cloud: 6 → 4 checks]{.scorecard}
 :::
 
 ::: {.rule-strip}
 Visit `q`'s side of the split plane first; on backtrack, skip the far subtree whenever `|q[axis] − split| > r`.
 
-[O(log n + k) local]{.rule-cost}
+[6 → 4 checks · O(log n + k) local]{.rule-cost}
 :::
 
 <iframe class="widget-frame compact" src="widgets/kdtree_range.html?embed=1&bg=alabaster" title="Interactive KD-Tree Range Query Stepper" loading="lazy"></iframe>
@@ -332,14 +330,12 @@ Why a MAX-heap finds the k SMALLEST distances:
 
 ::: {.eyebrow-row}
 [1. UniformGrid · 2. KD-Tree · [3. Max-Heap & k-NN]{.crumb-active} · 4. Dynamic & DSU · 5. Benchmarks · 6. Rust & Summary]{}
-
-[6-point cloud: 6 → 4 checks]{.scorecard}
 :::
 
 ::: {.rule-strip}
 While `len(heap) < k`, cutoff is `∞`. Once full, `heap[0]` is `r²`; prune far subtrees if `(q[axis] − split)² > heap[0]`.
 
-[O(log n + k log k) avg]{.rule-cost}
+[6 → 4 checks · O(log n + k log k) avg]{.rule-cost}
 :::
 
 <iframe class="widget-frame compact" src="widgets/kdtree_knn.html?embed=1&bg=alabaster" title="Interactive KD-Tree + Max-Heap k-NN Stepper (k = 2)" loading="lazy"></iframe>
@@ -556,7 +552,7 @@ Source: `results/radius_sweep.csv` and `results/knn_compare.csv` (`n = 100,000` 
 Switch between radius search and exact k-NN, and compare uniform/clustered against the extreme dense-cluster dataset. One global cell size cannot fit both an overpacked cluster and empty space, whereas KD-Tree adapts its split planes to local point density.
 :::
 
-## On exact k-NN, KD-Tree runs 5×–69× faster than UniformGrid {.tight-kpi-chart}
+## On exact k-NN, KD-Tree runs 5×–69× faster than fixed-cell UniformGrid {.tight-kpi-chart}
 
 ::: {.eyebrow-row}
 [1. UniformGrid · 2. KD-Tree · 3. Max-Heap & k-NN · 4. Dynamic & DSU · [5. Benchmarks]{.crumb-active} · 6. Rust & Summary]{}
@@ -573,11 +569,11 @@ Switch between radius search and exact k-NN, and compare uniform/clustered again
 :::
 ::: {.kpi .fragment}
 [4.7× faster]{.kpi-value}
-[Real `4V5D` sparse (`3.10 vs 14.70 µs` · `1.9×` less RAM)]{.kpi-label}
+[Real `4V5D` sparse vs `4 Å` grid (`3.10 vs 14.70 µs` · `1.9×` less RAM)]{.kpi-label}
 :::
 :::
 
-| Dataset (`cell = 4 Å`, `--release`) | `n` | `k` | `KdTree` med / p95 | Grid med / p95 | `dist²` (KD / UG) | RAM (KD / UG) |
+| Dataset (`cell = 4 Å`, `--release`) | `n` | `k` | `KdTree` med / p95 | Grid (`4 Å`) med / p95 | `dist²` (KD / UG) | RAM (KD / UG) |
 | :--- | ---: | ---: | :---: | :---: | :---: | :---: |
 | `extreme` (dense cluster) | 100k | 1 | **0.23** / 0.63 µs | 15.90 / 39.25 µs | **58** / 10,552 | 583 / 452 KiB |
 | `extreme` (dense cluster) | 100k | 32 | **2.36** / 3.44 µs | 24.10 / 75.20 µs | **421** / 14,425 | 583 / 452 KiB |
@@ -585,13 +581,13 @@ Switch between radius search and exact k-NN, and compare uniform/clustered again
 | `4V5D` (real 3D, sparse void) | 296k | 1 | **3.10** / 34.75 µs | 14.70 / 265.20 µs | 2,126 / 31 *(empty shells)* | **1,924** / 3,619 KiB |
 
 ::: {.slide-note}
-Source: `results/knn_compare.csv` (`--release`, `matches_brute = true` on every row). On `multi-density` and `4V5D` sparse queries, `UniformGrid` wastes time expanding thousands of empty 3D cell shells; on `extreme` dense clusters, a single cell size overpacks buckets.
+Source: `results/knn_compare.csv` (`--release`, `matches_brute = true`). Tuning the grid to `10.3 Å` recovers `4V5D` sparse (`1.83 µs`, `1,313 KiB`), but no single cell size fixes `extreme` dense clusters (`4.3 Å` tuned still takes `20.2 µs` at `k = 1`, `87×` slower than `KdTree`).
 :::
 
 ::: {.notes}
-Two failure modes of UniformGrid on exact k-NN:
-1. Overpacked dense clusters (`extreme`): 90% of points pile into a few cells -> UniformGrid checks 10,552 distances vs 58 for KdTree (69× slower).
-2. Sparse voids (`4V5D` ribosome, `multi-density`): UniformGrid expands thousands of empty cell shells -> 4.7× slower median, 7.6× worse p95, and 1.9× more memory (3.6 vs 1.9 MiB) for empty cell offsets.
+Two failure modes of a fixed-cell UniformGrid on exact k-NN:
+1. Overpacked dense clusters (`extreme`): 90% of points pile into a few cells -> UniformGrid checks 10,552 distances vs 58 for KdTree (69× slower at cell = 4 Å; even tuned to 4.3 Å it takes 20.2 µs, 87× slower).
+2. Sparse voids (`4V5D` ribosome, `multi-density`): a 4 Å grid expands thousands of empty cell shells -> 4.7× slower median, 7.6× worse p95, and 1.9× more memory (3.6 vs 1.9 MiB). Re-tuning the grid to 10.3 Å recovers 4V5D sparse (1.83 µs, 1.3 MiB), whereas KdTree adapts automatically with no per-dataset cell-size tuning.
 :::
 
 ## Why Rust, GUI demo, and summary {.section-slide}

@@ -190,7 +190,7 @@ function bars(svg, o) {
       const g = i => SCALING.find(x => x.n === 1e6 && x.dist === dist && x.r === rad && x.idx === i);
       const b = g('BruteForce'), ug = g('UniformGrid'), kk = g('KdTree');
       $('#bs-take2').innerHTML = '<strong>At n = 1M (' + (dist === 'needle' ? 'rod' : dist) + ', r = ' + rad + ' Å):</strong> fewer checks → <strong>' + (ug.calls <= kk.calls ? 'UniformGrid' : 'KdTree') + '</strong>; faster median latency → <strong>' + (ug.us <= kk.us ? 'UniformGrid' : 'KdTree') + '</strong>.';
-      const row = (n, v, gain) => '<tr><td><strong>' + n + '</strong></td><td class="n">' + (v.calls >= 1000 ? fmtI(v.calls) : v.calls.toFixed(0)) + '</td><td class="n">' + (v.us >= 10 ? v.us.toFixed(1) : v.us.toFixed(2)) + '</td><td class="n">' + gain + '</td></tr>';
+      const row = (n, v, gain) => '<tr><td><strong>' + n + '</strong></td><td class="n">' + (v.calls >= 1000 ? fmtI(v.calls) : v.calls.toFixed(0)) + '</td><td class="n">' + (v.us >= 10 ? v.us.toFixed(1) : (Math.round(v.us * 100) / 100).toFixed(2)) + '</td><td class="n">' + gain + '</td></tr>';
       $('#bs-tb').innerHTML = '<tr><th>Index</th><th class="n">dist²</th><th class="n">µs</th><th class="n">Speedup</th></tr>' + row('BruteForce', b, '1×') + row('UniformGrid', ug, '<strong>' + fmtI(b.us / ug.us) + '×</strong>') + row('KdTree', kk, '<strong>' + fmtI(b.us / kk.us) + '×</strong>');
     }
     seg('bs-dist', v => { dist = v; draw(); }); seg('bs-met', v => { met = v; draw(); }); seg('bs-r', v => { rad = +v; draw(); });
