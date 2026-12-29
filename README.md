@@ -7,7 +7,7 @@ Built as a two-person final project for **Data Structures and Algorithms (`IT013
 - **Interactive Slide Deck:** [presentation/presentation.html](./presentation/presentation.html) (Quarto Reveal.js deck with 14 embedded interactive steppers and live benchmark charts; also hosted at [dsa-pocket.hoangqtran.com](https://dsa-pocket.hoangqtran.com)).
 - **Verification:** `103` passing headless tests (`cargo test --no-default-features --all-targets`); every benchmark query asserts exact set- and order-parity (`matches_brute = true`) against `BruteForce`.
 
-![Interactive 3D viewer showing KdTree search trace and 4-index parity on 4HHB](presentation/figures/gui-live-demo.jpg)
+![Interactive 3D viewer showing KdTree search trace and 4-index parity on 1HSG](presentation/figures/gui-1hsg-demo.png)
 
 ## Key Benchmark Highlights
 
