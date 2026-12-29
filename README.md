@@ -4,7 +4,7 @@ This Rust crate implements and benchmarks four 3D spatial indices (`BruteForce`,
 
 Built as a two-person final project for Data Structures and Algorithms (`IT013IU`, HCMIU – VNU-HCM).
 
-- Slide deck: [dsa-pocket.hoangqtran.com](https://dsa-pocket.hoangqtran.com) (Quarto Reveal.js deck with 14 embedded interactive steppers and live benchmark charts; source in [presentation/presentation.qmd](./presentation/presentation.qmd)).
+- Slide deck: [presentation/presentation.html](./presentation/presentation.html) (Quarto Reveal.js deck with 14 embedded interactive steppers and live benchmark charts; also hosted at [dsa-pocket.hoangqtran.com](https://dsa-pocket.hoangqtran.com)).
 - Verification: `103` passing headless tests (`cargo test --no-default-features --all-targets`); every benchmark query asserts exact set- and order-parity (`matches_brute = true`) against `BruteForce`.
 
 ![Interactive 3D viewer showing KdTree search trace and 4-index parity on 1HSG](presentation/figures/gui-1hsg-demo.png)
@@ -68,7 +68,7 @@ cd presentation && quarto render presentation.qmd
 - `src/bin/`: `bench.rs` and `gui/` (`main.rs`, `panels.rs`, `canvas.rs`, `engine.rs`, `view.rs`). The `gui` binary sits behind the default-on `gui` Cargo feature so headless builds can pass `--no-default-features`.
 - `tests/`: oracle equivalence and boundary checks (`equivalence.rs`), dynamic index contract tests (`dynamic.rs`), contact-graph tests (`contact_graph.rs`), trace invariants (`trace.rs`), real-structure parsing (`pdb_real.rs`), and `bench` CLI smoke tests (`bench_cli.rs`).
 - `scripts/`: `download_pdb_ladder.sh` fetches RCSB structures (`1HSG.pdb`, `4HHB.pdb`, `1C1G.pdb`, `1AON.pdb`, `4V5D.cif.gz`; set `INCLUDE_EXTREME=1` for `3J3Q.cif.gz`) into `data/raw/`. `open_pymol_demo.sh` opens the PyMOL scenes in `demo_pymol.pml` (`PYMOL_ENV`, default `sbvs`).
-- `presentation/`: merged Quarto Reveal.js slide deck (`presentation.qmd`), editorial theme (`editorial_reveal.scss`), 14 interactive HTML/SVG widgets (`widgets/`), and static figures (`figures/`).
+- `presentation/`: merged Quarto Reveal.js slide deck (`presentation.qmd`), editorial theme (`editorial_reveal.scss`), 14 interactive HTML/SVG widgets (`widgets/`), static figures (`figures/`), and self-contained rendered HTML (`presentation.html`).
 
 ## Benchmark suites
 

@@ -87,8 +87,7 @@ data/synthetic/
 /target
 results/
 
-# Quarto cache, Cloudflare deploy cache, and rendered build artifacts
+# Quarto cache, Cloudflare deploy cache, and non-embedded build artifacts (presentation.html is tracked)
 .quarto/
 .wrangler/
-presentation/presentation.html
 presentation/presentation_files/
