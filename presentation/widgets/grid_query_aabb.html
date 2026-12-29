@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>UniformGrid Query & AABB Pruning</title>
+<style>
+:root {
+  --bg: #ffffff; --ink: #1a2024; --muted: #526068; --subtle: #94a3b8;
+  --rule: #d8d5ce; --soft: #f5f3ef;
+  --accent: #1b4d47; --accent-bg: #e7f1ef;
+  --blue: #0072b2; --blue-bg: #e8f3fa; --blue-ink: #004c78;
+  --amber: #c26a00; --amber-bg: #fef3e2; --amber-ink: #7c3d00;
+  --teal: #008764; --teal-bg: #e6f6f1; --teal-ink: #00523d;
+  --red: #b43b28; --red-bg: #fdf2f2;
+  --sans: "Inter", "IBM Plex Sans", "Liberation Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 4px 6px; background: #faf8f5; color: var(--ink); font-family: var(--sans); line-height: 1.38; }
+body.bg-alabaster { --bg: #faf8f5; background: #faf8f5; }
+body.embed-mode { padding: 4px 6px; }
+.shell { max-width: 1460px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.ctrl-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+.ctrl-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.ctrl-group label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); cursor: pointer; }
+.ctrl-group .val { font-family: var(--mono); color: var(--accent); min-width: 2.2em; }
+input[type=range] { width: 145px; accent-color: var(--accent); }
+input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
+.btn, .seg button {
+  font-family: var(--sans); font-size: 13.5px; font-weight: 600; color: var(--ink);
+  background: #ffffff; border: 1px solid var(--rule); border-radius: 4px;
+  padding: 5px 11px; cursor: pointer;
+}
+.btn:hover, .seg button:hover { border-color: var(--ink); background: var(--soft); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+.btn.primary:hover { background: #143b36; border-color: #143b36; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 4px 4px 0; }
+.seg button.on { background: var(--accent); border-color: var(--accent); color: #ffffff; z-index: 1; }
+.workspace { display: grid; gap: 22px; align-items: start; }
+.sec-lbl { font-size: 12px; font-weight: 700; letter-spacing: 0.03em; color: var(--muted); margin: 0 0 5px; }
+svg.plane { width: 100%; height: auto; display: block; background: #ffffff; border: 1px solid var(--rule); border-radius: 4px; touch-action: none; }
+svg.chart-svg { width: 100%; height: auto; display: block; }
+.stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 8px 0; }
+.stat-item .k { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+.stat-item .v { font-family: var(--mono); font-size: 24px; font-weight: 700; color: var(--ink); line-height: 1.15; }
+.stat-item .sub { font-size: 12px; color: var(--muted); }
+.note-block { border-left: 3px solid var(--accent); padding: 6px 12px; background: rgba(27,77,71,0.045); font-size: 15px; line-height: 1.42; color: var(--ink); }
+.note-block.amber { border-left-color: var(--amber); background: rgba(194,106,0,0.06); }
+.note-block.blue { border-left-color: var(--blue); background: rgba(0,114,178,0.055); }
+.note-block strong { font-weight: 700; }
+.mono { font-family: var(--mono); font-size: 0.92em; color: var(--accent); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); margin-top: 6px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+table.ed { width: 100%; border-collapse: collapse; font-size: 14.5px; border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink); }
+table.ed th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--ink); font-size: 12.5px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+table.ed td { padding: 6px 8px; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
+table.ed tr:last-child td { border-bottom: none; }
+table.ed th.n, table.ed td.n { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.arr { display: flex; gap: 0; font-family: var(--mono); font-size: 14px; margin: 2px 0; align-items: center; }
+.arr .lab { width: 108px; flex: none; font-family: var(--sans); font-size: 13px; color: var(--muted); font-weight: 700; }
+.arr .c { min-width: 34px; height: 30px; border: 1px solid #b8b3a8; display: flex; align-items: center; justify-content: center; background: #fff; margin-left: -1px; }
+.arr .c.h { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 700; z-index: 1; }
+.arr.idx .c { border: none; background: transparent; height: 18px; font-size: 11.5px; color: var(--muted); }
+.pill-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pill { display: inline-block; font-family: var(--mono); font-size: 12.5px; font-weight: 600; padding: 2px 9px; border-radius: 3px; color: #fff; }
+.dsu-arr { display: flex; flex-wrap: wrap; gap: 3px; font-family: var(--mono); }
+.dsu-cell { min-width: 36px; height: 42px; border: 1.5px solid var(--rule); border-radius: 3px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; background: #fff; }
+.dsu-cell span { font-size: 10px; font-weight: 500; color: var(--muted); line-height: 1; }
+</style>
+</head>
+<body>
+<div class="shell">
+    <div class="ctrl-bar">
+      <div class="ctrl-group">
+        <label>Radius r <input id="gq-r" type="range" min="4" max="36" value="22"><span class="val" id="gq-rv">22</span></label>
+        <label>Cell size s <input id="gq-s" type="range" min="6" max="40" value="18"><span class="val" id="gq-sv">18</span></label>
+        <label><input id="gq-prune" type="checkbox" checked> <span>AABB corner pruning</span></label>
+      </div>
+      <div class="ctrl-group"><span>Drag the blue dot <strong style="color:var(--blue)">●</strong> on the plane</span></div>
+    </div>
+    <div class="workspace" style="grid-template-columns: 420px 1fr;">
+      <div>
+        <svg id="gq" class="plane" viewBox="0 0 400 400" style="width:420px;cursor:crosshair;"></svg>
+        <div class="legend">
+          <span><i style="background:#008764"></i>found (≤ r)</span>
+          <span><i style="background:#c26a00"></i>checked, outside r</span>
+          <span><i style="background:#cbd5e1"></i>untouched</span>
+          <span><i style="background:rgba(0,114,178,.3);border-radius:2px"></i>scanned cell</span>
+          <span><i style="background:rgba(180,59,40,.22);border-radius:2px"></i>AABB-pruned corner</span>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="stat-row">
+          <div class="stat-item"><div class="k">Cells scanned</div><div class="v" id="gq-cells" style="color:var(--blue)">0</div><div class="sub" id="gq-pruned">0 pruned</div></div>
+          <div class="stat-item"><div class="k">Points checked</div><div class="v" id="gq-chk" style="color:var(--amber)">0</div><div class="sub" id="gq-of"></div></div>
+          <div class="stat-item"><div class="k">Hits found (k)</div><div class="v" id="gq-hit" style="color:var(--teal)">0</div></div>
+        </div>
+        <div class="note-block blue">
+          <strong>1. Bounding-box stencil:</strong> inspect only cells intersecting <span class="mono">[q − r, q + r]</span>, at most <span class="mono">(2r/s + 1)<sup>d</sup></span> cells.
+        </div>
+        <div class="note-block amber">
+          <strong>2. AABB corner pruning:</strong> compute squared gap from <span class="mono">q</span> to each cell's nearest corner (<span class="mono">Σ max(lo − q, 0, q − hi)²</span>); if <span class="mono">&gt; r²</span>, skip the cell. In 3D a cube has ~1.9× the volume of its inscribed sphere.
+        </div>
+        <div class="note-block">
+          <strong>3. Expected O(1 + k):</strong> with <span class="mono">s ≈ r</span> and bounded atomic density, both cell count and points-per-cell stay constant regardless of <span class="mono">n</span>.
+        </div>
+      </div>
+    </div>
+    </div>
+<script>
+const params = new URLSearchParams(location.search);
+if (params.get('bg') === 'alabaster') document.body.classList.add('bg-alabaster');
+if (params.get('embed') === '1') document.body.classList.add('embed-mode');
+const NS = 'http://www.w3.org/2000/svg';
+const $ = (s, r = document) => r.querySelector(s);
+function el(tag, at, par) { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (par) par.appendChild(e); return e; }
+function txt(par, x, y, s, at = {}) { const t = el('text', Object.assign({ x, y, 'font-size': 13, 'font-family': 'Inter, system-ui, sans-serif' }, at), par); t.textContent = s; return t; }
+function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+function rngf(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+function svgPt(svg, e) { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; const q = p.matrixTransform(svg.getScreenCTM().inverse()); return { x: q.x, y: q.y }; }
+function drag(svg, cb) { let on = false; svg.addEventListener('pointerdown', e => { on = true; svg.setPointerCapture(e.pointerId); cb(svgPt(svg, e)); }); svg.addEventListener('pointermove', e => { if (on) cb(svgPt(svg, e)); }); const off = () => on = false; svg.addEventListener('pointerup', off); svg.addEventListener('pointercancel', off); }
+function seg(id, cb) { const box = $('#' + id); box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; [...box.children].forEach(x => x.classList.toggle('on', x === b)); cb(b.dataset.v); }); }
+const fmtI = v => Math.round(v).toLocaleString('en-US');
+function si(v) { if (v >= 1e6) return +(v / 1e6).toPrecision(3) + 'M'; if (v >= 1e3) return +(v / 1e3).toPrecision(3) + 'k'; if (v >= 1) return '' + (+v.toPrecision(3)); return '' + (+v.toPrecision(2)); }
+function niceStep(s) { const p = Math.pow(10, Math.floor(Math.log10(s || 1))), f = (s || 1) / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+function noisePts(n, W, H, minD, seed, pad) {
+  const R = rngf(seed), P = []; let tries = 0, md = minD;
+  while (P.length < n && tries < 40000) {
+    tries++; const p = { x: pad + R() * (W - 2 * pad), y: pad + R() * (H - 2 * pad) };
+    if (P.every(o => (o.x - p.x) ** 2 + (o.y - p.y) ** 2 >= md * md)) P.push(p);
+    if (tries % 4000 === 0) md *= 0.93;
+  }
+  return P;
+}
+function hlegend(svg, items, x, y) {
+  items.forEach(it => {
+    el('line', { x1: x, x2: x + 20, y1: y + 8, y2: y + 8, stroke: it.color, 'stroke-width': 3, 'stroke-dasharray': it.dash || '' }, svg);
+    txt(svg, x + 26, y + 13, it.name, { 'font-size': 13, fill: '#1a2024', 'font-weight': 500 });
+    x += 26 + it.name.length * 7.4 + 18;
+  });
+}
+function chart(svg, o) {
+  clear(svg); const vb = svg.viewBox.baseVal, W = vb.width, H = vb.height;
+  const m = { l: o.ml || 54, r: o.mr || 16, t: o.mt || 16, b: o.mb || 42 };
+  const xs = [], ys = []; o.series.forEach(s => s.pts.forEach(p => { xs.push(p[0]); ys.push(p[1]); }));
+  const X0 = Math.min(...xs), X1 = Math.max(...xs);
+  let Y0 = o.ymin != null ? o.ymin : Math.min(...ys), Y1 = Math.max(...ys);
+  const fx = o.xlog ? Math.log10 : (v => v), fy = o.ylog ? Math.log10 : (v => v);
+  let ylo = fy(Y0), yhi = fy(Y1);
+  if (o.ylog) { ylo = Math.floor(ylo); yhi = Math.ceil(yhi); if (yhi === ylo) yhi++; } else { ylo = o.ymin != null ? o.ymin : 0; yhi = Y1 * 1.1; }
+  const xlo = fx(X0), xhi = fx(X1);
+  const px = v => m.l + (fx(v) - xlo) / (xhi - xlo || 1) * (W - m.l - m.r);
+  const py = v => H - m.b - (fy(v) - ylo) / (yhi - ylo || 1) * (H - m.t - m.b);
+  const yt = []; if (o.ylog) { for (let k = ylo; k <= yhi; k++) yt.push(Math.pow(10, k)); } else { const st = niceStep((yhi - ylo) / 4); for (let v = ylo; v <= yhi + 1e-9; v += st) yt.push(v); }
+  yt.forEach(v => { const y = py(v); el('line', { x1: m.l, x2: W - m.r, y1: y, y2: y, stroke: '#e5e2da' }, svg); txt(svg, m.l - 7, y + 4, (o.yfmt || si)(v), { 'text-anchor': 'end', 'font-size': o.fs || 12, fill: '#526068' }); });
+  (o.xticks || []).forEach(v => { const x = px(v); el('line', { x1: x, x2: x, y1: m.t, y2: H - m.b, stroke: '#eceae4' }, svg); txt(svg, x, H - m.b + 17, (o.xfmt || si)(v), { 'text-anchor': 'middle', 'font-size': o.fs || 12, fill: '#526068' }); });
+  el('line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: '#1a2024', 'stroke-width': 1.2 }, svg);
+  el('line', { x1: m.l, x2: m.l, y1: m.t, y2: H - m.b, stroke: '#1a2024', 'stroke-width': 1.2 }, svg);
+  if (o.xlabel) txt(svg, (m.l + W - m.r) / 2, H - 6, o.xlabel, { 'text-anchor': 'middle', 'font-size': (o.fs || 12) + 1, fill: '#1a2024', 'font-weight': 500 });
+  o.series.forEach(s => {
+    const d = s.pts.map((p, i) => (i ? 'L' : 'M') + px(p[0]).toFixed(1) + ' ' + py(p[1]).toFixed(1)).join('');
+    el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': s.w || 2.5, 'stroke-dasharray': s.dash || '' }, svg);
+    s.pts.forEach(p => el('circle', { cx: px(p[0]), cy: py(p[1]), r: s.hl && s.hl(p) ? 6 : 3.6, fill: s.hl && s.hl(p) ? '#fff' : s.color, stroke: s.color, 'stroke-width': s.hl && s.hl(p) ? 2.5 : 0 }, svg));
+  });
+  if (o.legend) { let y = m.t + 14; o.series.forEach(s => { el('rect', { x: m.l + 10, y: y - 9, width: 14, height: 4, fill: s.color }, svg); txt(svg, m.l + 30, y - 3, s.name, { 'font-size': 13, fill: '#1a2024', 'font-weight': 500 }); y += 18; }); }
+  return { px, py };
+}
+function bars(svg, o) {
+  clear(svg); const vb = svg.viewBox.baseVal, W = vb.width, H = vb.height, m = { l: 56, r: 14, t: 34, b: 56 };
+  const mx = Math.max(...o.groups.flatMap(g => g.bars.map(b => b.v))) * 1.18;
+  const py = v => H - m.b - v / (mx || 1) * (H - m.t - m.b);
+  const st = niceStep(mx / 4);
+  for (let v = 0; v <= mx; v += st) { el('line', { x1: m.l, x2: W - m.r, y1: py(v), y2: py(v), stroke: '#e5e2da' }, svg); txt(svg, m.l - 7, py(v) + 4, o.fmt ? o.fmt(v) : si(v), { 'text-anchor': 'end', 'font-size': 12, fill: '#526068' }); }
+  el('line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: '#1a2024', 'stroke-width': 1.2 }, svg);
+  const gw = (W - m.l - m.r) / o.groups.length;
+  o.groups.forEach((g, gi) => {
+    const bw = Math.min(54, gw / (g.bars.length + 1.2)), x0 = m.l + gi * gw + (gw - bw * g.bars.length) / 2;
+    g.bars.forEach((b, bi) => {
+      const x = x0 + bi * bw, y = py(b.v);
+      el('rect', { x: x + 3, y, width: bw - 6, height: Math.max(0, H - m.b - y), fill: b.color, rx: 2 }, svg);
+      txt(svg, x + bw / 2, y - 5, o.fmt ? o.fmt(b.v) : si(b.v), { 'text-anchor': 'middle', 'font-size': 12.5, 'font-weight': 700, fill: '#1a2024' });
+    });
+    txt(svg, m.l + gi * gw + gw / 2, H - m.b + 20, g.label, { 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 700, fill: '#1a2024' });
+  });
+  let x = m.l + 4;
+  (o.legend || []).forEach(l => { el('rect', { x, y: 8, width: 14, height: 11, fill: l.color, rx: 2 }, svg); txt(svg, x + 20, 18, l.name, { 'font-size': 13, fill: '#1a2024', 'font-weight': 500 }); x += 40 + l.name.length * 7.6; });
+  if (o.ylabel) txt(svg, m.l, H - 8, o.ylabel, { 'font-size': 12, fill: '#526068' });
+}
+
+
+    const svg = $('#gq'), N = 150, pts = noisePts(N, 400, 400, 24, 5, 8);
+    $('#gq-of').textContent = 'of ' + pts.length + ' points';
+    let q = { x: 215, y: 190 };
+    const rs = $('#gq-r'), ss = $('#gq-s'), pr = $('#gq-prune');
+    function draw() {
+      clear(svg);
+      const r = +rs.value * 2, s = +ss.value * 2;
+      $('#gq-rv').textContent = rs.value; $('#gq-sv').textContent = ss.value;
+      const G = Math.ceil(400 / s);
+      const cx0 = Math.max(0, Math.floor((q.x - r) / s)), cx1 = Math.min(G - 1, Math.floor((q.x + r) / s));
+      const cy0 = Math.max(0, Math.floor((q.y - r) / s)), cy1 = Math.min(G - 1, Math.floor((q.y + r) / s));
+      const scanned = new Set(); let kept = 0, pruned = 0;
+      for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+        const lo = { x: cx * s, y: cy * s }, hi = { x: (cx + 1) * s, y: (cy + 1) * s };
+        const dx = Math.max(lo.x - q.x, 0, q.x - hi.x), dy = Math.max(lo.y - q.y, 0, q.y - hi.y);
+        const ok = !pr.checked || dx * dx + dy * dy <= r * r;
+        el('rect', { x: lo.x, y: lo.y, width: s, height: s, fill: ok ? 'rgba(0,114,178,.20)' : 'rgba(180,59,40,.14)', stroke: 'none' }, svg);
+        if (ok) { scanned.add(cy * G + cx); kept++; } else pruned++;
+      }
+      for (let k = 0; k <= G; k++) { const v = Math.min(400, k * s); el('line', { x1: v, x2: v, y1: 0, y2: 400, stroke: '#c9d2db', 'stroke-width': .8 }, svg); el('line', { x1: 0, x2: 400, y1: v, y2: v, stroke: '#c9d2db', 'stroke-width': .8 }, svg); }
+      el('rect', { x: q.x - r, y: q.y - r, width: 2 * r, height: 2 * r, fill: 'none', stroke: '#0072b2', 'stroke-width': 1.2, 'stroke-dasharray': '3 3' }, svg);
+      el('circle', { cx: q.x, cy: q.y, r, fill: 'rgba(0,114,178,.08)', stroke: '#0072b2', 'stroke-width': 1.8 }, svg);
+      let chk = 0, hits = 0;
+      pts.forEach(p => {
+        const c = Math.floor(p.y / s) * G + Math.floor(p.x / s); let col = '#cbd5e1', rad = 3.6;
+        if (scanned.has(c)) { chk++; const hit = (p.x - q.x) ** 2 + (p.y - q.y) ** 2 <= r * r; if (hit) hits++; col = hit ? '#008764' : '#c26a00'; rad = hit ? 5.2 : 4.2; }
+        el('circle', { cx: p.x, cy: p.y, r: rad, fill: col }, svg);
+      });
+      el('circle', { cx: q.x, cy: q.y, r: 7, fill: '#0072b2', stroke: '#fff', 'stroke-width': 2 }, svg);
+      $('#gq-cells').textContent = kept; $('#gq-pruned').textContent = pruned + ' corner cells pruned';
+      $('#gq-chk').textContent = chk; $('#gq-hit').textContent = hits;
+    }
+    drag(svg, p => { q = { x: Math.max(0, Math.min(400, p.x)), y: Math.max(0, Math.min(400, p.y)) }; draw(); });
+    [rs, ss].forEach(i => i.addEventListener('input', draw)); pr.addEventListener('change', draw);
+    draw();
+    
+</script>
+</body>
+</html>

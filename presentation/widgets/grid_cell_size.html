@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>UniformGrid Cell Size Trade-Off</title>
+<style>
+:root {
+  --bg: #ffffff; --ink: #1a2024; --muted: #526068; --subtle: #94a3b8;
+  --rule: #d8d5ce; --soft: #f5f3ef;
+  --accent: #1b4d47; --accent-bg: #e7f1ef;
+  --blue: #0072b2; --blue-bg: #e8f3fa; --blue-ink: #004c78;
+  --amber: #c26a00; --amber-bg: #fef3e2; --amber-ink: #7c3d00;
+  --teal: #008764; --teal-bg: #e6f6f1; --teal-ink: #00523d;
+  --red: #b43b28; --red-bg: #fdf2f2;
+  --sans: "Inter", "IBM Plex Sans", "Liberation Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 4px 6px; background: #faf8f5; color: var(--ink); font-family: var(--sans); line-height: 1.38; }
+body.bg-alabaster { --bg: #faf8f5; background: #faf8f5; }
+body.embed-mode { padding: 4px 6px; }
+.shell { max-width: 1460px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.ctrl-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+.ctrl-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.ctrl-group label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); cursor: pointer; }
+.ctrl-group .val { font-family: var(--mono); color: var(--accent); min-width: 2.2em; }
+input[type=range] { width: 145px; accent-color: var(--accent); }
+input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
+.btn, .seg button {
+  font-family: var(--sans); font-size: 13.5px; font-weight: 600; color: var(--ink);
+  background: #ffffff; border: 1px solid var(--rule); border-radius: 4px;
+  padding: 5px 11px; cursor: pointer;
+}
+.btn:hover, .seg button:hover { border-color: var(--ink); background: var(--soft); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+.btn.primary:hover { background: #143b36; border-color: #143b36; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 4px 4px 0; }
+.seg button.on { background: var(--accent); border-color: var(--accent); color: #ffffff; z-index: 1; }
+.workspace { display: grid; gap: 22px; align-items: start; }
+.sec-lbl { font-size: 12px; font-weight: 700; letter-spacing: 0.03em; color: var(--muted); margin: 0 0 5px; }
+svg.plane { width: 100%; height: auto; display: block; background: #ffffff; border: 1px solid var(--rule); border-radius: 4px; touch-action: none; }
+svg.chart-svg { width: 100%; height: auto; display: block; }
+.stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 8px 0; }
+.stat-item .k { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+.stat-item .v { font-family: var(--mono); font-size: 24px; font-weight: 700; color: var(--ink); line-height: 1.15; }
+.stat-item .sub { font-size: 12px; color: var(--muted); }
+.note-block { border-left: 3px solid var(--accent); padding: 6px 12px; background: rgba(27,77,71,0.045); font-size: 15px; line-height: 1.42; color: var(--ink); }
+.note-block.amber { border-left-color: var(--amber); background: rgba(194,106,0,0.06); }
+.note-block.blue { border-left-color: var(--blue); background: rgba(0,114,178,0.055); }
+.note-block strong { font-weight: 700; }
+.mono { font-family: var(--mono); font-size: 0.92em; color: var(--accent); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); margin-top: 6px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+table.ed { width: 100%; border-collapse: collapse; font-size: 14.5px; border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink); }
+table.ed th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--ink); font-size: 12.5px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+table.ed td { padding: 6px 8px; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
+table.ed tr:last-child td { border-bottom: none; }
+table.ed th.n, table.ed td.n { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.arr { display: flex; gap: 0; font-family: var(--mono); font-size: 14px; margin: 2px 0; align-items: center; }
+.arr .lab { width: 108px; flex: none; font-family: var(--sans); font-size: 13px; color: var(--muted); font-weight: 700; }
+.arr .c { min-width: 34px; height: 30px; border: 1px solid #b8b3a8; display: flex; align-items: center; justify-content: center; background: #fff; margin-left: -1px; }
+.arr .c.h { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 700; z-index: 1; }
+.arr.idx .c { border: none; background: transparent; height: 18px; font-size: 11.5px; color: var(--muted); }
+.pill-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pill { display: inline-block; font-family: var(--mono); font-size: 12.5px; font-weight: 600; padding: 2px 9px; border-radius: 3px; color: #fff; }
+.dsu-arr { display: flex; flex-wrap: wrap; gap: 3px; font-family: var(--mono); }
+.dsu-cell { min-width: 36px; height: 42px; border: 1.5px solid var(--rule); border-radius: 3px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; background: #fff; }
+.dsu-cell span { font-size: 10px; font-weight: 500; color: var(--muted); line-height: 1; }
+</style>
+</head>
+<body>
+<div class="shell">
+    <div class="ctrl-bar">
+      <div class="ctrl-group">
+        <span>Cell size s:</span>
+        <span class="seg" id="gc-ratio">
+          <button data-v="0.25">s = r/4</button>
+          <button data-v="0.5">s = r/2</button>
+          <button class="on" data-v="1">s = r</button>
+          <button data-v="2">s = 2r</button>
+          <button data-v="4">s = 4r</button>
+        </span>
+      </div>
+      <div class="ctrl-group">
+        <span>Chart distribution:</span>
+        <span class="seg" id="gs-dist">
+          <button class="on" data-v="uniform">uniform</button>
+          <button data-v="clustered">clustered</button>
+        </span>
+      </div>
+    </div>
+    <div class="workspace" style="grid-template-columns: 380px 1fr;">
+      <div>
+        <div class="sec-lbl">Same query ball, varying cell size (2D view)</div>
+        <svg id="gc" class="plane" viewBox="0 0 400 400" style="width:375px;"></svg>
+        <div class="stat-row" style="margin-top:8px;">
+          <div class="stat-item"><div class="k">Cells</div><div class="v" id="gc-cells" style="color:var(--blue);font-size:21px">0</div></div>
+          <div class="stat-item"><div class="k">Checked</div><div class="v" id="gc-chk" style="color:var(--amber);font-size:21px">0</div></div>
+          <div class="stat-item"><div class="k">Hits</div><div class="v" id="gc-hit" style="color:var(--teal);font-size:21px">0</div></div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div class="sec-lbl">Measured median query time (µs, n = 100,000, lower is faster · open circle = fastest)</div>
+        <svg id="gs3" class="chart-svg" viewBox="0 0 660 255"></svg>
+        <div class="note-block blue" id="gc-msg" style="min-height:54px;"></div>
+      </div>
+    </div>
+    </div>
+<script>
+const params = new URLSearchParams(location.search);
+if (params.get('bg') === 'alabaster') document.body.classList.add('bg-alabaster');
+if (params.get('embed') === '1') document.body.classList.add('embed-mode');
+const NS = 'http://www.w3.org/2000/svg';
+const $ = (s, r = document) => r.querySelector(s);
+function el(tag, at, par) { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (par) par.appendChild(e); return e; }
+function txt(par, x, y, s, at = {}) { const t = el('text', Object.assign({ x, y, 'font-size': 13, 'font-family': 'Inter, system-ui, sans-serif' }, at), par); t.textContent = s; return t; }
+function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+function rngf(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+function svgPt(svg, e) { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; const q = p.matrixTransform(svg.getScreenCTM().inverse()); return { x: q.x, y: q.y }; }
+function drag(svg, cb) { let on = false; svg.addEventListener('pointerdown', e => { on = true; svg.setPointerCapture(e.pointerId); cb(svgPt(svg, e)); }); svg.addEventListener('pointermove', e => { if (on) cb(svgPt(svg, e)); }); const off = () => on = false; svg.addEventListener('pointerup', off); svg.addEventListener('pointercancel', off); }
+function seg(id, cb) { const box = $('#' + id); box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; [...box.children].forEach(x => x.classList.toggle('on', x === b)); cb(b.dataset.v); }); }
+const fmtI = v => Math.round(v).toLocaleString('en-US');
+function si(v) { if (v >= 1e6) return +(v / 1e6).toPrecision(3) + 'M'; if (v >= 1e3) return +(v / 1e3).toPrecision(3) + 'k'; if (v >= 1) return '' + (+v.toPrecision(3)); return '' + (+v.toPrecision(2)); }
+function niceStep(s) { const p = Math.pow(10, Math.floor(Math.log10(s || 1))), f = (s || 1) / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+function noisePts(n, W, H, minD, seed, pad) {
+  const R = rngf(seed), P = []; let tries = 0, md = minD;
+  while (P.length < n && tries < 40000) {
+    tries++; const p = { x: pad + R() * (W - 2 * pad), y: pad + R() * (H - 2 * pad) };
+    if (P.every(o => (o.x - p.x) ** 2 + (o.y - p.y) ** 2 >= md * md)) P.push(p);
+    if (tries % 4000 === 0) md *= 0.93;
+  }
+  return P;
+}
+function hlegend(svg, items, x, y) {
+  items.forEach(it => {
+    el('line', { x1: x, x2: x + 20, y1: y + 8, y2: y + 8, stroke: it.color, 'stroke-width': 3, 'stroke-dasharray': it.dash || '' }, svg);
+    txt(svg, x + 26, y + 13, it.name, { 'font-size': 13, fill: '#1a2024', 'font-weight': 500 });
+    x += 26 + it.name.length * 7.4 + 18;
+  });
+}
+function chart(svg, o) {
+  clear(svg); const vb = svg.viewBox.baseVal, W = vb.width, H = vb.height;
+  const m = { l: o.ml || 54, r: o.mr || 16, t: o.mt || 16, b: o.mb || 42 };
+  const xs = [], ys = []; o.series.forEach(s => s.pts.forEach(p => { xs.push(p[0]); ys.push(p[1]); }));
+  const X0 = Math.min(...xs), X1 = Math.max(...xs);
+  let Y0 = o.ymin != null ? o.ymin : Math.min(...ys), Y1 = Math.max(...ys);
+  const fx = o.xlog ? Math.log10 : (v => v), fy = o.ylog ? Math.log10 : (v => v);
+  let ylo = fy(Y0), yhi = fy(Y1);
+  if (o.ylog) { ylo = Math.floor(ylo); yhi = Math.ceil(yhi); if (yhi === ylo) yhi++; } else { ylo = o.ymin != null ? o.ymin : 0; yhi = Y1 * 1.1; }
+  const xlo = fx(X0), xhi = fx(X1);
+  const px = v => m.l + (fx(v) - xlo) / (xhi - xlo || 1) * (W - m.l - m.r);
+  const py = v => H - m.b - (fy(v) - ylo) / (yhi - ylo || 1) * (H - m.t - m.b);
+  const yt = []; if (o.ylog) { for (let k = ylo; k <= yhi; k++) yt.push(Math.pow(10, k)); } else { const st = niceStep((yhi - ylo) / 4); for (let v = ylo; v <= yhi + 1e-9; v += st) yt.push(v); }
+  yt.forEach(v => { const y = py(v); el('line', { x1: m.l, x2: W - m.r, y1: y, y2: y, stroke: '#e5e2da' }, svg); txt(svg, m.l - 7, y + 4, (o.yfmt || si)(v), { 'text-anchor': 'end', 'font-size': o.fs || 12, fill: '#526068' }); });
+  (o.xticks || []).forEach(v => { const x = px(v); el('line', { x1: x, x2: x, y1: m.t, y2: H - m.b, stroke: '#eceae4' }, svg); txt(svg, x, H - m.b + 17, (o.xfmt || si)(v), { 'text-anchor': 'middle', 'font-size': o.fs || 12, fill: '#526068' }); });
+  el('line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: '#1a2024', 'stroke-width': 1.2 }, svg);
+  el('line', { x1: m.l, x2: m.l, y1: m.t, y2: H - m.b, stroke: '#1a2024', 'stroke-width': 1.2 }, svg);
+  if (o.xlabel) txt(svg, (m.l + W - m.r) / 2, H - 6, o.xlabel, { 'text-anchor': 'middle', 'font-size': (o.fs || 12) + 1, fill: '#1a2024', 'font-weight': 500 });
+  o.series.forEach(s => {
+    const d = s.pts.map((p, i) => (i ? 'L' : 'M') + px(p[0]).toFixed(1) + ' ' + py(p[1]).toFixed(1)).join('');
+    el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': s.w || 2.5, 'stroke-dasharray': s.dash || '' }, svg);
+    s.pts.forEach(p => el('circle', { cx: px(p[0]), cy: py(p[1]), r: s.hl && s.hl(p) ? 6 : 3.6, fill: s.hl && s.hl(p) ? '#fff' : s.color, stroke: s.color, 'stroke-width': s.hl && s.hl(p) ? 2.5 : 0 }, svg));
+  });
+  if (o.legend) { let y = m.t + 14; o.series.forEach(s => { el('rect', { x: m.l + 10, y: y - 9, width: 14, height: 4, fill: s.color }, svg); txt(svg, m.l + 30, y - 3, s.name, { 'font-size': 13, fill: '#1a2024', 'font-weight': 500 }); y += 18; }); }
+  return { px, py };
+}
+function bars(svg, o) {
+  clear(svg); const vb = svg.viewBox.baseVal, W = vb.width, H = vb.height, m = { l: 56, r: 14, t: 34, b: 56 };
+  const mx = Math.max(...o.groups.flatMap(g => g.bars.map(b => b.v))) * 1.18;
+  const py = v => H - m.b - v / (mx || 1) * (H - m.t - m.b);
+  const st = niceStep(mx / 4);
+  for (let v = 0; v <= mx; v += st) { el('line', { x1: m.l, x2: W - m.r, y1: py(v), y2: py(v), stroke: '#e5e2da' }, svg); txt(svg, m.l - 7, py(v) + 4, o.fmt ? o.fmt(v) : si(v), { 'text-anchor': 'end', 'font-size': 12, fill: '#526068' }); }
+  el('line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: '#1a2024', 'stroke-width': 1.2 }, svg);
+  const gw = (W - m.l - m.r) / o.groups.length;
+  o.groups.forEach((g, gi) => {
+    const bw = Math.min(54, gw / (g.bars.length + 1.2)), x0 = m.l + gi * gw + (gw - bw * g.bars.length) / 2;
+    g.bars.forEach((b, bi) => {
+      const x = x0 + bi * bw, y = py(b.v);
+      el('rect', { x: x + 3, y, width: bw - 6, height: Math.max(0, H - m.b - y), fill: b.color, rx: 2 }, svg);
+      txt(svg, x + bw / 2, y - 5, o.fmt ? o.fmt(b.v) : si(b.v), { 'text-anchor': 'middle', 'font-size': 12.5, 'font-weight': 700, fill: '#1a2024' });
+    });
+    txt(svg, m.l + gi * gw + gw / 2, H - m.b + 20, g.label, { 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 700, fill: '#1a2024' });
+  });
+  let x = m.l + 4;
+  (o.legend || []).forEach(l => { el('rect', { x, y: 8, width: 14, height: 11, fill: l.color, rx: 2 }, svg); txt(svg, x + 20, 18, l.name, { 'font-size': 13, fill: '#1a2024', 'font-weight': 500 }); x += 40 + l.name.length * 7.6; });
+  if (o.ylabel) txt(svg, m.l, H - 8, o.ylabel, { 'font-size': 12, fill: '#526068' });
+}
+
+
+    const GRID_DATA = [{"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 4, "idx": "UniformGrid", "cell": "cell=1.000;ratio=0.25", "calls": 43.02, "cells": 420.27, "us": 1.2625, "mem": 4400004, "build": 2.6054, "hits": 25.98}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 4, "idx": "UniformGrid", "cell": "cell=2.000;ratio=0.50", "calls": 64.84, "cells": 79.62, "us": 0.3105, "mem": 900004, "build": 1.1882, "hits": 25.98}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 4, "idx": "UniformGrid", "cell": "cell=4.000;ratio=1.00", "calls": 124.61, "cells": 19.26, "us": 0.1562, "mem": 462504, "build": 1.1121, "hits": 25.98}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 4, "idx": "UniformGrid", "cell": "cell=8.000;ratio=2.00", "calls": 311.15, "cells": 6.45, "us": 0.2121, "mem": 408792, "build": 1.0337, "hits": 25.98}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 4, "idx": "UniformGrid", "cell": "cell=16.000;ratio=4.00", "calls": 1043.08, "cells": 2.9, "us": 0.4955, "mem": 401376, "build": 1.0535, "hits": 25.98}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 8, "idx": "UniformGrid", "cell": "cell=2.000;ratio=0.25", "calls": 319.99, "cells": 397.85, "us": 2.08, "mem": 900004, "build": 1.242, "hits": 197.44}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 8, "idx": "UniformGrid", "cell": "cell=4.000;ratio=0.50", "calls": 477.05, "cells": 74.35, "us": 0.7444, "mem": 462504, "build": 1.1275, "hits": 197.44}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 8, "idx": "UniformGrid", "cell": "cell=8.000;ratio=1.00", "calls": 903.59, "cells": 18.92, "us": 0.9, "mem": 408792, "build": 1.0267, "hits": 197.44}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 8, "idx": "UniformGrid", "cell": "cell=16.000;ratio=2.00", "calls": 2235.12, "cells": 6.37, "us": 1.65, "mem": 401376, "build": 1.0151, "hits": 197.44}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 8, "idx": "UniformGrid", "cell": "cell=32.000;ratio=4.00", "calls": 7787.49, "cells": 3.03, "us": 5.0667, "mem": 400260, "build": 1.0736, "hits": 197.44}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 12, "idx": "UniformGrid", "cell": "cell=3.000;ratio=0.25", "calls": 1010.96, "cells": 386.96, "us": 3.175, "mem": 557220, "build": 1.1761, "hits": 630.74}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 12, "idx": "UniformGrid", "cell": "cell=6.000;ratio=0.50", "calls": 1492.79, "cells": 71.86, "us": 2.1, "mem": 419656, "build": 1.0923, "hits": 630.74}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 12, "idx": "UniformGrid", "cell": "cell=12.000;ratio=1.00", "calls": 2777.42, "cells": 18.16, "us": 4.0667, "mem": 402920, "build": 1.0682, "hits": 630.74}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 12, "idx": "UniformGrid", "cell": "cell=24.000;ratio=2.00", "calls": 6599.46, "cells": 5.99, "us": 8.1, "mem": 400504, "build": 1.083, "hits": 630.74}, {"ds": "synthetic", "dist": "uniform", "n": 100000, "r": 12, "idx": "UniformGrid", "cell": "cell=48.000;ratio=4.00", "calls": 21151.17, "cells": 2.66, "us": 17.15, "mem": 400112, "build": 1.08, "hits": 630.74}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 4, "idx": "UniformGrid", "cell": "cell=1.000;ratio=0.25", "calls": 159.65, "cells": 430.8, "us": 1.3667, "mem": 6968804, "build": 3.2641, "hits": 106.36}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 4, "idx": "UniformGrid", "cell": "cell=2.000;ratio=0.50", "calls": 217.02, "cells": 81.38, "us": 0.3267, "mem": 1235204, "build": 1.0066, "hits": 106.36}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 4, "idx": "UniformGrid", "cell": "cell=4.000;ratio=1.00", "calls": 340.15, "cells": 19.82, "us": 0.2063, "mem": 504404, "build": 1.1129, "hits": 106.36}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 4, "idx": "UniformGrid", "cell": "cell=8.000;ratio=2.00", "calls": 565.84, "cells": 6.46, "us": 0.3833, "mem": 413504, "build": 1.1, "hits": 106.36}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 4, "idx": "UniformGrid", "cell": "cell=16.000;ratio=4.00", "calls": 1165.04, "cells": 2.8, "us": 0.74, "mem": 402052, "build": 1.0699, "hits": 106.36}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 8, "idx": "UniformGrid", "cell": "cell=2.000;ratio=0.25", "calls": 621.9, "cells": 421.99, "us": 2.1, "mem": 1235204, "build": 1.2763, "hits": 473.98}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 8, "idx": "UniformGrid", "cell": "cell=4.000;ratio=0.50", "calls": 767.79, "cells": 79.31, "us": 0.975, "mem": 504404, "build": 1.1436, "hits": 473.98}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 8, "idx": "UniformGrid", "cell": "cell=8.000;ratio=1.00", "calls": 1107.22, "cells": 19.34, "us": 1.1, "mem": 413504, "build": 1.0682, "hits": 473.98}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 8, "idx": "UniformGrid", "cell": "cell=16.000;ratio=2.00", "calls": 2141.3, "cells": 6.38, "us": 1.975, "mem": 402052, "build": 1.0643, "hits": 473.98}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 8, "idx": "UniformGrid", "cell": "cell=32.000;ratio=4.00", "calls": 5631.51, "cells": 2.82, "us": 4.2, "mem": 400260, "build": 1.0873, "hits": 473.98}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 12, "idx": "UniformGrid", "cell": "cell=3.000;ratio=0.25", "calls": 1208.78, "cells": 411.09, "us": 2.625, "mem": 649604, "build": 1.1442, "hits": 909.4}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 12, "idx": "UniformGrid", "cell": "cell=6.000;ratio=0.50", "calls": 1577.37, "cells": 77.01, "us": 1.64, "mem": 432004, "build": 1.0453, "hits": 909.4}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 12, "idx": "UniformGrid", "cell": "cell=12.000;ratio=1.00", "calls": 2558.42, "cells": 18.24, "us": 2.625, "mem": 404004, "build": 1.0617, "hits": 909.4}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 12, "idx": "UniformGrid", "cell": "cell=24.000;ratio=2.00", "calls": 5390.23, "cells": 5.64, "us": 5.3667, "mem": 400504, "build": 1.0695, "hits": 909.4}, {"ds": "synthetic", "dist": "clustered", "n": 100000, "r": 12, "idx": "UniformGrid", "cell": "cell=48.000;ratio=4.00", "calls": 15631.23, "cells": 2.77, "us": 14.05, "mem": 400112, "build": 1.0827, "hits": 909.4}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 4, "idx": "UniformGrid", "cell": "cell=1.000;ratio=0.25", "calls": 13.38, "cells": 436.65, "us": 1.2667, "mem": 16626716, "build": 5.8359, "hits": 8.54}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 4, "idx": "UniformGrid", "cell": "cell=2.000;ratio=0.50", "calls": 19.14, "cells": 82.62, "us": 0.2419, "mem": 2309084, "build": 1.373, "hits": 8.54}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 4, "idx": "UniformGrid", "cell": "cell=4.000;ratio=1.00", "calls": 35.08, "cells": 20.25, "us": 0.0929, "mem": 494684, "build": 0.7096, "hits": 8.54}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 4, "idx": "UniformGrid", "cell": "cell=8.000;ratio=2.00", "calls": 84.47, "cells": 6.77, "us": 0.0835, "mem": 267884, "build": 0.6692, "hits": 8.54}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 4, "idx": "UniformGrid", "cell": "cell=16.000;ratio=4.00", "calls": 265.19, "cells": 3.13, "us": 0.1434, "mem": 239696, "build": 0.7199, "hits": 8.54}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 8, "idx": "UniformGrid", "cell": "cell=2.000;ratio=0.25", "calls": 84.98, "cells": 428.61, "us": 1.4143, "mem": 2309084, "build": 1.4006, "hits": 54.03}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 8, "idx": "UniformGrid", "cell": "cell=4.000;ratio=0.50", "calls": 123.48, "cells": 80.86, "us": 0.3647, "mem": 494684, "build": 0.6985, "hits": 54.03}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 8, "idx": "UniformGrid", "cell": "cell=8.000;ratio=1.00", "calls": 224.54, "cells": 19.32, "us": 0.2276, "mem": 267884, "build": 0.6865, "hits": 54.03}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 8, "idx": "UniformGrid", "cell": "cell=16.000;ratio=2.00", "calls": 523.21, "cells": 6.25, "us": 0.35, "mem": 239696, "build": 0.7086, "hits": 54.03}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 8, "idx": "UniformGrid", "cell": "cell=32.000;ratio=4.00", "calls": 1610.04, "cells": 2.96, "us": 0.85, "mem": 236184, "build": 0.7045, "hits": 54.03}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 12, "idx": "UniformGrid", "cell": "cell=3.000;ratio=0.25", "calls": 256.21, "cells": 420.0, "us": 1.7833, "mem": 852956, "build": 0.7891, "hits": 162.38}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 12, "idx": "UniformGrid", "cell": "cell=6.000;ratio=0.50", "calls": 371.4, "cells": 79.25, "us": 0.5833, "mem": 313820, "build": 0.685, "hits": 162.38}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 12, "idx": "UniformGrid", "cell": "cell=12.000;ratio=1.00", "calls": 673.28, "cells": 19.2, "us": 0.5437, "mem": 245276, "build": 0.6773, "hits": 162.38}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 12, "idx": "UniformGrid", "cell": "cell=24.000;ratio=2.00", "calls": 1587.47, "cells": 6.3, "us": 1.0833, "mem": 236780, "build": 0.7068, "hits": 162.38}, {"ds": "1AON", "dist": "protein", "n": 58870, "r": 12, "idx": "UniformGrid", "cell": "cell=48.000;ratio=4.00", "calls": 4777.86, "cells": 2.84, "us": 2.3714, "mem": 235664, "build": 0.7204, "hits": 162.38}];
+    let dist = 'uniform', ratio = 1;
+    const COL = { 4: '#0072b2', 8: '#c26a00', 12: '#008764' };
+    const P = noisePts(150, 400, 400, 21, 8, 6), q = { x: 205, y: 200 }, R = 44;
+    function plane() {
+      const svg = $('#gc'); clear(svg); const s = ratio * R;
+      const cx0 = Math.floor((q.x - R) / s), cx1 = Math.floor((q.x + R) / s), cy0 = Math.floor((q.y - R) / s), cy1 = Math.floor((q.y + R) / s);
+      const sc = new Set(); let nc = 0;
+      for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) { nc++; sc.add(cx + ',' + cy); el('rect', { x: cx * s, y: cy * s, width: s, height: s, fill: 'rgba(0,114,178,.20)' }, svg); }
+      for (let x = 0; x <= 400; x += s) el('line', { x1: x, x2: x, y1: 0, y2: 400, stroke: '#c9d2db', 'stroke-width': .7 }, svg);
+      for (let y = 0; y <= 400; y += s) el('line', { x1: 0, x2: 400, y1: y, y2: y, stroke: '#c9d2db', 'stroke-width': .7 }, svg);
+      el('circle', { cx: q.x, cy: q.y, r: R, fill: 'rgba(0,114,178,.08)', stroke: '#0072b2', 'stroke-width': 2 }, svg);
+      let chk = 0, hit = 0;
+      P.forEach(p => {
+        const ins = sc.has(Math.floor(p.x / s) + ',' + Math.floor(p.y / s));
+        const h = (p.x - q.x) ** 2 + (p.y - q.y) ** 2 <= R * R;
+        if (ins) chk++; if (ins && h) hit++;
+        el('circle', { cx: p.x, cy: p.y, r: ins ? 4.6 : 3.4, fill: ins ? (h ? '#008764' : '#c26a00') : '#cbd5e1' }, svg);
+      });
+      el('circle', { cx: q.x, cy: q.y, r: 7, fill: '#0072b2', stroke: '#fff', 'stroke-width': 2 }, svg);
+      $('#gc-cells').textContent = nc; $('#gc-chk').textContent = chk; $('#gc-hit').textContent = hit;
+      const m = $('#gc-msg');
+      if (ratio <= 0.5) m.innerHTML = '<strong style="color:var(--amber)">Cells too small:</strong> the ball touches <strong>' + nc + '</strong> cells (in 3D: up to 729 at r/4), mostly empty. Time is spent probing cell offsets.';
+      else if (ratio === 1) m.innerHTML = '<strong style="color:var(--teal)">Sweet spot (s = r):</strong> only <strong>' + nc + '</strong> cells and <strong>' + chk + '</strong> candidate checks. Both cell-loop and distance-check costs stay low.';
+      else m.innerHTML = '<strong style="color:var(--blue)">Cells too large:</strong> only <strong>' + nc + '</strong> cell' + (nc > 1 ? 's' : '') + ' visited, but they hold <strong>' + chk + '</strong> points while only <strong>' + hit + '</strong> are hits.';
+    }
+    function chartDraw() {
+      const ser = [4, 8, 12].map(r => ({ name: 'r = ' + r + ' Å', color: COL[r], r, pts: GRID_DATA.filter(d => d.ds === 'synthetic' && d.dist === dist && d.r === r).map(d => [+/ratio=([\d.]+)/.exec(d.cell)[1], d.us]).sort((a, b) => a[0] - b[0]) }));
+      ser.forEach(s => { const m = Math.min(...s.pts.map(p => p[1])); s.hl = p => p[1] === m; });
+      const svg = $('#gs3');
+      const c = chart(svg, { series: ser, xlog: true, ylog: true, xticks: [0.25, 0.5, 1, 2, 4], xfmt: v => v + 'r', xlabel: 'cell size ratio s / r', legend: false, ml: 52, mb: 44, mr: 14, mt: 30, fs: 12.5 });
+      hlegend(svg, ser.map(s => ({ name: s.name, color: s.color })), 56, 4);
+      const x = c.px(ratio);
+      el('line', { x1: x, x2: x, y1: 30, y2: 211, stroke: '#1a2024', 'stroke-width': 2, 'stroke-dasharray': '5 4' }, svg);
+      ser.forEach(s => { const p = s.pts.find(p => Math.abs(p[0] - ratio) < 1e-9); if (p) el('circle', { cx: x, cy: c.py(p[1]), r: 6, fill: s.color, stroke: '#fff', 'stroke-width': 2 }, svg); });
+      txt(svg, c.px(0.25) + 4, c.py(28), '◀ too many empty cells', { 'font-size': 12.5, fill: '#c26a00', 'font-weight': 700 });
+      txt(svg, c.px(4) - 4, c.py(45), 'too many points/cell ▶', { 'font-size': 12.5, fill: '#0072b2', 'font-weight': 700, 'text-anchor': 'end' });
+    }
+    seg('gc-ratio', v => { ratio = +v; plane(); chartDraw(); });
+    seg('gs-dist', v => { dist = v; chartDraw(); });
+    plane(); chartDraw();
+    
+</script>
+</body>
+</html>
