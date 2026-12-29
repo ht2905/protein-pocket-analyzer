@@ -119,3 +119,7 @@ Columns: `dataset,distribution,n0,ops,mix,radius,index,params,total_ms,amortized
 Columns: `dataset,n,contact_radius,index,params,build_ms,query_ms,num_edges,avg_degree,max_degree,num_components,largest_component,dist_sq_calls,nodes_visited,matches_brute`
 
 Builds all-pairs non-covalent contact graphs at `r = 4.0 Å` and computes Union-Find connected-component summaries across `1HSG`, `4HHB`, `1C1G`, `1AON`, and `4V5D`. Edge lists and component sizes are verified identical across `BruteForce` (`n ≤ 10,000`), `UniformGrid`, and `KdTree`.
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
