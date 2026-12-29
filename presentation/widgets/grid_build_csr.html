@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>UniformGrid CSR Build</title>
+<style>
+:root {
+  --bg: #ffffff; --ink: #1a2024; --muted: #526068; --subtle: #94a3b8;
+  --rule: #d8d5ce; --soft: #f5f3ef;
+  --accent: #1b4d47; --accent-bg: #e7f1ef;
+  --blue: #0072b2; --blue-bg: #e8f3fa; --blue-ink: #004c78;
+  --amber: #c26a00; --amber-bg: #fef3e2; --amber-ink: #7c3d00;
+  --teal: #008764; --teal-bg: #e6f6f1; --teal-ink: #00523d;
+  --red: #b43b28; --red-bg: #fdf2f2;
+  --sans: "Inter", "IBM Plex Sans", "Liberation Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 4px 6px; background: #faf8f5; color: var(--ink); font-family: var(--sans); line-height: 1.38; }
+body.bg-alabaster { --bg: #faf8f5; background: #faf8f5; }
+body.embed-mode { padding: 4px 6px; }
+.shell { max-width: 1460px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.ctrl-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+.ctrl-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.ctrl-group label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); cursor: pointer; }
+.ctrl-group .val { font-family: var(--mono); color: var(--accent); min-width: 2.2em; }
+input[type=range] { width: 145px; accent-color: var(--accent); }
+input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
+.btn, .seg button {
+  font-family: var(--sans); font-size: 13.5px; font-weight: 600; color: var(--ink);
+  background: #ffffff; border: 1px solid var(--rule); border-radius: 4px;
+  padding: 5px 11px; cursor: pointer;
+}
+.btn:hover, .seg button:hover { border-color: var(--ink); background: var(--soft); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+.btn.primary:hover { background: #143b36; border-color: #143b36; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 4px 4px 0; }
+.seg button.on { background: var(--accent); border-color: var(--accent); color: #ffffff; z-index: 1; }
+.workspace { display: grid; gap: 22px; align-items: start; }
+.sec-lbl { font-size: 12px; font-weight: 700; letter-spacing: 0.03em; color: var(--muted); margin: 0 0 5px; }
+svg.plane { width: 100%; height: auto; display: block; background: #ffffff; border: 1px solid var(--rule); border-radius: 4px; touch-action: none; }
+svg.chart-svg { width: 100%; height: auto; display: block; }
+.stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 8px 0; }
+.stat-item .k { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+.stat-item .v { font-family: var(--mono); font-size: 24px; font-weight: 700; color: var(--ink); line-height: 1.15; }
+.stat-item .sub { font-size: 12px; color: var(--muted); }
+.note-block { border-left: 3px solid var(--accent); padding: 6px 12px; background: rgba(27,77,71,0.045); font-size: 15px; line-height: 1.42; color: var(--ink); }
+.note-block.amber { border-left-color: var(--amber); background: rgba(194,106,0,0.06); }
+.note-block.blue { border-left-color: var(--blue); background: rgba(0,114,178,0.055); }
+.note-block strong { font-weight: 700; }
+.mono { font-family: var(--mono); font-size: 0.92em; color: var(--accent); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); margin-top: 6px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+table.ed { width: 100%; border-collapse: collapse; font-size: 14.5px; border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink); }
+table.ed th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--ink); font-size: 12.5px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+table.ed td { padding: 6px 8px; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
+table.ed tr:last-child td { border-bottom: none; }
+table.ed th.n, table.ed td.n { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.arr { display: flex; gap: 0; font-family: var(--mono); font-size: 14px; margin: 2px 0; align-items: center; }
+.arr .lab { width: 108px; flex: none; font-family: var(--sans); font-size: 13px; color: var(--muted); font-weight: 700; }
+.arr .c { min-width: 34px; height: 30px; border: 1px solid #b8b3a8; display: flex; align-items: center; justify-content: center; background: #fff; margin-left: -1px; }
+.arr .c.h { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 700; z-index: 1; }
+.arr.idx .c { border: none; background: transparent; height: 18px; font-size: 11.5px; color: var(--muted); }
+.pill-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pill { display: inline-block; font-family: var(--mono); font-size: 12.5px; font-weight: 600; padding: 2px 9px; border-radius: 3px; color: #fff; }
+.dsu-arr { display: flex; flex-wrap: wrap; gap: 3px; font-family: var(--mono); }
+.dsu-cell { min-width: 36px; height: 42px; border: 1.5px solid var(--rule); border-radius: 3px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; background: #fff; }
+.dsu-cell span { font-size: 10px; font-weight: 500; color: var(--muted); line-height: 1; }
+</style>
+</head>
+<body>
+<div class="shell">
+    <div class="ctrl-bar">
+      <div class="ctrl-group"><span>12 points · cell size <span class="mono">s = 25</span> · click any cell to pin its CSR slice</span></div>
+      <div class="ctrl-group"><button id="gb-clear" class="btn">Unpin cell</button></div>
+    </div>
+    <div class="workspace" style="grid-template-columns: 400px 1fr;">
+      <div>
+        <svg id="gb" class="plane" viewBox="0 0 400 400" style="width:400px;cursor:pointer;"></svg>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;overflow-x:auto;">
+        <div>
+          <div class="sec-lbl">Flat CSR arrays (zero per-cell heap allocations)</div>
+          <div id="gb-arrs"></div>
+        </div>
+        <div class="note-block blue">
+          <strong>Two-pass counting sort:</strong> Pass 1 tallies <span class="mono">count[c]</span> → prefix sum computes <span class="mono">cell_start[c]</span> → Pass 2 scatters IDs into <span class="mono">atom_ids[]</span>.
+        </div>
+        <div class="note-block">
+          <strong>Contiguous slice lookup:</strong> cell <em>c</em> lives at <span class="mono">atom_ids[cell_start[c] .. cell_start[c+1]]</span> — cache-friendly sequential scan in <strong>O(n + C)</strong> build and <strong>n + C + 1</strong> integers.
+        </div>
+      </div>
+    </div>
+    </div>
+<script>
+const params = new URLSearchParams(location.search);
+if (params.get('bg') === 'alabaster') document.body.classList.add('bg-alabaster');
+if (params.get('embed') === '1') document.body.classList.add('embed-mode');
+const NS = 'http://www.w3.org/2000/svg';
+const $ = (s, r = document) => r.querySelector(s);
+function el(tag, at, par) { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (par) par.appendChild(e); return e; }
+function txt(par, x, y, s, at = {}) { const t = el('text', Object.assign({ x, y, 'font-size': 13, 'font-family': 'Inter, system-ui, sans-serif' }, at), par); t.textContent = s; return t; }
+function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+function rngf(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+function svgPt(svg, e) { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; const q = p.matrixTransform(svg.getScreenCTM().inverse()); return { x: q.x, y: q.y }; }
+function drag(svg, cb) { let on = false; svg.addEventListener('pointerdown', e => { on = true; svg.setPointerCapture(e.pointerId); cb(svgPt(svg, e)); }); svg.addEventListener('pointermove', e => { if (on) cb(svgPt(svg, e)); }); const off = () => on = false; svg.addEventListener('pointerup', off); svg.addEventListener('pointercancel', off); }
+function seg(id, cb) { const box = $('#' + id); box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; [...box.children].forEach(x => x.classList.toggle('on', x === b)); cb(b.dataset.v); }); }
+const fmtI = v => Math.round(v).toLocaleString('en-US');
+function si(v) { if (v >= 1e6) return +(v / 1e6).toPrecision(3) + 'M'; if (v >= 1e3) return +(v / 1e3).toPrecision(3) + 'k'; if (v >= 1) return '' + (+v.toPrecision(3)); return '' + (+v.toPrecision(2)); }
+function niceStep(s) { const p = Math.pow(10, Math.floor(Math.log10(s || 1))), f = (s || 1) / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+function noisePts(n, W, H, minD, seed, pad) {
+  const R = rngf(seed), P = []; let tries = 0, md = minD;
+  while (P.length < n && tries < 40000) {
+    tries++; const p = { x: pad + R() * (W - 2 * pad), y: pad + R() * (H - 2 * pad) };
+    if (P.every(o => (o.x - p.x) ** 2 + (o.y - p.y) ** 2 >= md * md)) P.push(p);
+    if (tries % 4000 === 0) md *= 0.93;
+  }
+  return P;
+}
+function hlegend(svg, items, x, y) {
+  items.forEach(it => {
+    el('line', { x1: x, x2: x + 20, y1: y + 8, y2: y + 8, stroke: it.color, 'stroke-width': 3, 'stroke-dasharray': it.dash || '' }, svg);
+    txt(svg, x + 26, y + 13, it.name, { 'font-size': 13, fill: '#1a2024', 'font-weight': 500 });
+    x += 26 + it.name.length * 7.4 + 18;
+  });
+}
+function chart(svg, o) {
+  clear(svg); const vb = svg.viewBox.baseVal, W = vb.width, H = vb.height;
+  const m = { l: o.ml || 54, r: o.mr || 16, t: o.mt || 16, b: o.mb || 42 };
+  const xs = [], ys = []; o.series.forEach(s => s.pts.forEach(p => { xs.push(p[0]); ys.push(p[1]); }));
+  const X0 = Math.min(...xs), X1 = Math.max(...xs);
+  let Y0 = o.ymin != null ? o.ymin : Math.min(...ys), Y1 = Math.max(...ys);
+  const fx = o.xlog ? Math.log10 : (v => v), fy = o.ylog ? Math.log10 : (v => v);
+  let ylo = fy(Y0), yhi = fy(Y1);
+  if (o.ylog) { ylo = Math.floor(ylo); yhi = Math.ceil(yhi); if (yhi === ylo) yhi++; } else { ylo = o.ymin != null ? o.ymin : 0; yhi = Y1 * 1.1; }
+  const xlo = fx(X0), xhi = fx(X1);
+  const px = v => m.l + (fx(v) - xlo) / (xhi - xlo || 1) * (W - m.l - m.r);
+  const py = v => H - m.b - (fy(v) - ylo) / (yhi - ylo || 1) * (H - m.t - m.b);
+  const yt = []; if (o.ylog) { for (let k = ylo; k <= yhi; k++) yt.push(Math.pow(10, k)); } else { const st = niceStep((yhi - ylo) / 4); for (let v = ylo; v <= yhi + 1e-9; v += st) yt.push(v); }
+  yt.forEach(v => { const y = py(v); el('line', { x1: m.l, x2: W - m.r, y1: y, y2: y, stroke: '#e5e2da' }, svg); txt(svg, m.l - 7, y + 4, (o.yfmt || si)(v), { 'text-anchor': 'end', 'font-size': o.fs || 12, fill: '#526068' }); });
+  (o.xticks || []).forEach(v => { const x = px(v); el('line', { x1: x, x2: x, y1: m.t, y2: H - m.b, stroke: '#eceae4' }, svg); txt(svg, x, H - m.b + 17, (o.xfmt || si)(v), { 'text-anchor': 'middle', 'font-size': o.fs || 12, fill: '#526068' }); });
+  el('line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: '#1a2024', 'stroke-width': 1.2 }, svg);
+  el('line', { x1: m.l, x2: m.l, y1: m.t, y2: H - m.b, stroke: '#1a2024', 'stroke-width': 1.2 }, svg);
+  if (o.xlabel) txt(svg, (m.l + W - m.r) / 2, H - 6, o.xlabel, { 'text-anchor': 'middle', 'font-size': (o.fs || 12) + 1, fill: '#1a2024', 'font-weight': 500 });
+  o.series.forEach(s => {
+    const d = s.pts.map((p, i) => (i ? 'L' : 'M') + px(p[0]).toFixed(1) + ' ' + py(p[1]).toFixed(1)).join('');
+    el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': s.w || 2.5, 'stroke-dasharray': s.dash || '' }, svg);
+    s.pts.forEach(p => el('circle', { cx: px(p[0]), cy: py(p[1]), r: s.hl && s.hl(p) ? 6 : 3.6, fill: s.hl && s.hl(p) ? '#fff' : s.color, stroke: s.color, 'stroke-width': s.hl && s.hl(p) ? 2.5 : 0 }, svg));
+  });
+  if (o.legend) { let y = m.t + 14; o.series.forEach(s => { el('rect', { x: m.l + 10, y: y - 9, width: 14, height: 4, fill: s.color }, svg); txt(svg, m.l + 30, y - 3, s.name, { 'font-size': 13, fill: '#1a2024', 'font-weight': 500 }); y += 18; }); }
+  return { px, py };
+}
+function bars(svg, o) {
+  clear(svg); const vb = svg.viewBox.baseVal, W = vb.width, H = vb.height, m = { l: 56, r: 14, t: 34, b: 56 };
+  const mx = Math.max(...o.groups.flatMap(g => g.bars.map(b => b.v))) * 1.18;
+  const py = v => H - m.b - v / (mx || 1) * (H - m.t - m.b);
+  const st = niceStep(mx / 4);
+  for (let v = 0; v <= mx; v += st) { el('line', { x1: m.l, x2: W - m.r, y1: py(v), y2: py(v), stroke: '#e5e2da' }, svg); txt(svg, m.l - 7, py(v) + 4, o.fmt ? o.fmt(v) : si(v), { 'text-anchor': 'end', 'font-size': 12, fill: '#526068' }); }
+  el('line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: '#1a2024', 'stroke-width': 1.2 }, svg);
+  const gw = (W - m.l - m.r) / o.groups.length;
+  o.groups.forEach((g, gi) => {
+    const bw = Math.min(54, gw / (g.bars.length + 1.2)), x0 = m.l + gi * gw + (gw - bw * g.bars.length) / 2;
+    g.bars.forEach((b, bi) => {
+      const x = x0 + bi * bw, y = py(b.v);
+      el('rect', { x: x + 3, y, width: bw - 6, height: Math.max(0, H - m.b - y), fill: b.color, rx: 2 }, svg);
+      txt(svg, x + bw / 2, y - 5, o.fmt ? o.fmt(b.v) : si(b.v), { 'text-anchor': 'middle', 'font-size': 12.5, 'font-weight': 700, fill: '#1a2024' });
+    });
+    txt(svg, m.l + gi * gw + gw / 2, H - m.b + 20, g.label, { 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 700, fill: '#1a2024' });
+  });
+  let x = m.l + 4;
+  (o.legend || []).forEach(l => { el('rect', { x, y: 8, width: 14, height: 11, fill: l.color, rx: 2 }, svg); txt(svg, x + 20, 18, l.name, { 'font-size': 13, fill: '#1a2024', 'font-weight': 500 }); x += 40 + l.name.length * 7.6; });
+  if (o.ylabel) txt(svg, m.l, H - 8, o.ylabel, { 'font-size': 12, fill: '#526068' });
+}
+
+
+    const svg = $('#gb'), S = 25, G = 4;
+    const P = [[14,88],[30,18],[64,42],[88,88],[20,60],[70,70],[55,12],[40,92],[95,30],[60,58],[8,36],[82,10]];
+    const cellOf = p => Math.floor(p[1] / S) * G + Math.floor(p[0] / S);
+    const cnt = Array(G * G).fill(0); P.forEach(p => cnt[cellOf(p)]++);
+    const start = [0]; cnt.forEach(c => start.push(start[start.length - 1] + c));
+    const ids = Array(P.length); const fill = start.slice(); P.forEach((p, i) => { ids[fill[cellOf(p)]++] = i; });
+    const sc = 4; let hov = -1, pin = 10; const cells = [];
+    for (let c = 0; c < G * G; c++) {
+      const cx = c % G, cy = Math.floor(c / G);
+      const r = el('rect', { x: cx * S * sc, y: cy * S * sc, width: S * sc, height: S * sc, fill: '#fff', stroke: '#b8b3a8' }, svg);
+      cells.push(r);
+      txt(svg, cx * S * sc + 7, cy * S * sc + 17, 'cell ' + c, { 'font-size': 12, fill: '#7a8794', 'pointer-events': 'none' });
+      r.addEventListener('mouseenter', () => { hov = c; mark(); });
+      r.addEventListener('mouseleave', () => { hov = -1; mark(); });
+      r.addEventListener('click', () => { pin = (pin === c) ? -1 : c; mark(); });
+    }
+    P.forEach((p, i) => {
+      const g = el('g', { 'pointer-events': 'none' }, svg);
+      el('circle', { cx: p[0] * sc, cy: p[1] * sc, r: 9.5, fill: '#1b4d47', stroke: '#fff', 'stroke-width': 1.5 }, g);
+      txt(g, p[0] * sc, p[1] * sc + 4, i, { 'text-anchor': 'middle', 'font-size': 11, fill: '#fff', 'font-weight': 700 });
+    });
+    const host = $('#gb-arrs');
+    function row(label, vals) { const d = document.createElement('div'); d.className = 'arr'; d.innerHTML = '<div class="lab">' + label + '</div>' + vals.map(v => '<div class="c">' + v + '</div>').join(''); host.appendChild(d); return d; }
+    function idxrow(label, vals) { const d = document.createElement('div'); d.className = 'arr idx'; d.innerHTML = '<div class="lab">' + label + '</div>' + vals.map((_, i) => '<div class="c">' + i + '</div>').join(''); host.appendChild(d); }
+    idxrow('cell c', cnt); const r1 = row('count[c]', cnt);
+    idxrow('c', start); const r2 = row('cell_start[c]', start);
+    idxrow('slot', ids); const r3 = row('atom_ids[]', ids);
+    function mark() {
+      const act = pin >= 0 ? pin : hov;
+      cells.forEach((c, i) => {
+        const on = i === act, pn = i === pin;
+        c.setAttribute('fill', pn ? '#d5ebe7' : on ? '#e7f1ef' : '#fff');
+        c.setAttribute('stroke', on ? '#1b4d47' : '#b8b3a8');
+        c.setAttribute('stroke-width', on ? 2.8 : 1);
+      });
+      host.querySelectorAll('.c.h').forEach(e => e.classList.remove('h'));
+      if (act < 0) return;
+      r1.querySelectorAll('.c')[act].classList.add('h');
+      const cs = r2.querySelectorAll('.c'); cs[act].classList.add('h'); cs[act + 1].classList.add('h');
+      const as = r3.querySelectorAll('.c'); for (let k = start[act]; k < start[act + 1]; k++) as[k].classList.add('h');
+    }
+    $('#gb-clear').onclick = () => { pin = -1; mark(); };
+    mark();
+    
+</script>
+</body>
+</html>

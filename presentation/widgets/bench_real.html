@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Real Protein Structures Benchmark</title>
+<style>
+:root {
+  --bg: #ffffff; --ink: #1a2024; --muted: #526068; --subtle: #94a3b8;
+  --rule: #d8d5ce; --soft: #f5f3ef;
+  --accent: #1b4d47; --accent-bg: #e7f1ef;
+  --blue: #0072b2; --blue-bg: #e8f3fa; --blue-ink: #004c78;
+  --amber: #c26a00; --amber-bg: #fef3e2; --amber-ink: #7c3d00;
+  --teal: #008764; --teal-bg: #e6f6f1; --teal-ink: #00523d;
+  --red: #b43b28; --red-bg: #fdf2f2;
+  --sans: "Inter", "IBM Plex Sans", "Liberation Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 4px 6px; background: #faf8f5; color: var(--ink); font-family: var(--sans); line-height: 1.38; }
+body.bg-alabaster { --bg: #faf8f5; background: #faf8f5; }
+body.embed-mode { padding: 4px 6px; }
+.shell { max-width: 1460px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.ctrl-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+.ctrl-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.ctrl-group label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); cursor: pointer; }
+.ctrl-group .val { font-family: var(--mono); color: var(--accent); min-width: 2.2em; }
+input[type=range] { width: 145px; accent-color: var(--accent); }
+input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
+.btn, .seg button {
+  font-family: var(--sans); font-size: 13.5px; font-weight: 600; color: var(--ink);
+  background: #ffffff; border: 1px solid var(--rule); border-radius: 4px;
+  padding: 5px 11px; cursor: pointer;
+}
+.btn:hover, .seg button:hover { border-color: var(--ink); background: var(--soft); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+.btn.primary:hover { background: #143b36; border-color: #143b36; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 4px 4px 0; }
+.seg button.on { background: var(--accent); border-color: var(--accent); color: #ffffff; z-index: 1; }
+.workspace { display: grid; gap: 22px; align-items: start; }
+.sec-lbl { font-size: 12px; font-weight: 700; letter-spacing: 0.03em; color: var(--muted); margin: 0 0 5px; }
+svg.plane { width: 100%; height: auto; display: block; background: #ffffff; border: 1px solid var(--rule); border-radius: 4px; touch-action: none; }
+svg.chart-svg { width: 100%; height: auto; display: block; }
+.stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 8px 0; }
+.stat-item .k { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+.stat-item .v { font-family: var(--mono); font-size: 24px; font-weight: 700; color: var(--ink); line-height: 1.15; }
+.stat-item .sub { font-size: 12px; color: var(--muted); }
+.note-block { border-left: 3px solid var(--accent); padding: 6px 12px; background: rgba(27,77,71,0.045); font-size: 15px; line-height: 1.42; color: var(--ink); }
+.note-block.amber { border-left-color: var(--amber); background: rgba(194,106,0,0.06); }
+.note-block.blue { border-left-color: var(--blue); background: rgba(0,114,178,0.055); }
+.note-block strong { font-weight: 700; }
+.mono { font-family: var(--mono); font-size: 0.92em; color: var(--accent); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); margin-top: 6px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+table.ed { width: 100%; border-collapse: collapse; font-size: 14.5px; border-top: 1.5px solid var(--ink); border-bottom: 1.5px solid var(--ink); }
+table.ed th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--ink); font-size: 12.5px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+table.ed td { padding: 6px 8px; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
+table.ed tr:last-child td { border-bottom: none; }
+table.ed th.n, table.ed td.n { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.arr { display: flex; gap: 0; font-family: var(--mono); font-size: 14px; margin: 2px 0; align-items: center; }
+.arr .lab { width: 108px; flex: none; font-family: var(--sans); font-size: 13px; color: var(--muted); font-weight: 700; }
+.arr .c { min-width: 34px; height: 30px; border: 1px solid #b8b3a8; display: flex; align-items: center; justify-content: center; background: #fff; margin-left: -1px; }
+.arr .c.h { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 700; z-index: 1; }
+.arr.idx .c { border: none; background: transparent; height: 18px; font-size: 11.5px; color: var(--muted); }
+.pill-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pill { display: inline-block; font-family: var(--mono); font-size: 12.5px; font-weight: 600; padding: 2px 9px; border-radius: 3px; color: #fff; }
+.dsu-arr { display: flex; flex-wrap: wrap; gap: 3px; font-family: var(--mono); }
+.dsu-cell { min-width: 36px; height: 42px; border: 1.5px solid var(--rule); border-radius: 3px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; background: #fff; }
+.dsu-cell span { font-size: 10px; font-weight: 500; color: var(--muted); line-height: 1; }
+</style>
+</head>
+<body>
+<div class="shell">
+    <div class="ctrl-bar">
+      <div class="ctrl-group">
+        <span>Query radius (Å):</span>
+        <span class="seg" id="rr">
+          <button class="on" data-v="4">4 Å</button>
+          <button data-v="6">6 Å</button>
+          <button data-v="8">8 Å</button>
+          <button data-v="10">10 Å</button>
+          <button data-v="12">12 Å</button>
+        </span>
+      </div>
+      <div class="ctrl-group"><span>190× size ladder: 1HSG (1.6k) → 4HHB (4.6k) → 1AON (58.9k) → 4V5D (296.0k)</span></div>
+    </div>
+    <div class="workspace" style="grid-template-columns: 1.45fr 0.85fr;">
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <table class="ed" id="rt" style="font-size:14px;"></table>
+        <div class="note-block"><strong>190× more atoms, flat local work:</strong> at <span class="mono">r = 4 Å</span>, UniformGrid runs <strong><span id="rt-a"></span></strong> distance checks across all four proteins because atomic steric exclusion bounds local density.</div>
+        <div class="note-block amber" id="rr-take"></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div>
+          <div class="sec-lbl">Median query time (µs) vs. atom count</div>
+          <svg id="rc" class="chart-svg" viewBox="0 0 430 235"></svg>
+        </div>
+        <div>
+          <div class="sec-lbl">Extra index RAM on 4V5D (bytes / atom)</div>
+          <svg id="mem" class="chart-svg" viewBox="0 0 430 100"></svg>
+        </div>
+      </div>
+    </div>
+    </div>
+<script>
+const params = new URLSearchParams(location.search);
+if (params.get('bg') === 'alabaster') document.body.classList.add('bg-alabaster');
+if (params.get('embed') === '1') document.body.classList.add('embed-mode');
+const NS = 'http://www.w3.org/2000/svg';
+const $ = (s, r = document) => r.querySelector(s);
+function el(tag, at, par) { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (par) par.appendChild(e); return e; }
+function txt(par, x, y, s, at = {}) { const t = el('text', Object.assign({ x, y, 'font-size': 13, 'font-family': 'Inter, system-ui, sans-serif' }, at), par); t.textContent = s; return t; }
+function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+function rngf(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+function svgPt(svg, e) { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; const q = p.matrixTransform(svg.getScreenCTM().inverse()); return { x: q.x, y: q.y }; }
+function drag(svg, cb) { let on = false; svg.addEventListener('pointerdown', e => { on = true; svg.setPointerCapture(e.pointerId); cb(svgPt(svg, e)); }); svg.addEventListener('pointermove', e => { if (on) cb(svgPt(svg, e)); }); const off = () => on = false; svg.addEventListener('pointerup', off); svg.addEventListener('pointercancel', off); }
+function seg(id, cb) { const box = $('#' + id); box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; [...box.children].forEach(x => x.classList.toggle('on', x === b)); cb(b.dataset.v); }); }
+const fmtI = v => Math.round(v).toLocaleString('en-US');
+function si(v) { if (v >= 1e6) return +(v / 1e6).toPrecision(3) + 'M'; if (v >= 1e3) return +(v / 1e3).toPrecision(3) + 'k'; if (v >= 1) return '' + (+v.toPrecision(3)); return '' + (+v.toPrecision(2)); }
+function niceStep(s) { const p = Math.pow(10, Math.floor(Math.log10(s || 1))), f = (s || 1) / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+function noisePts(n, W, H, minD, seed, pad) {
+  const R = rngf(seed), P = []; let tries = 0, md = minD;
+  while (P.length < n && tries < 40000) {
+    tries++; const p = { x: pad + R() * (W - 2 * pad), y: pad + R() * (H - 2 * pad) };
+    if (P.every(o => (o.x - p.x) ** 2 + (o.y - p.y) ** 2 >= md * md)) P.push(p);
+    if (tries % 4000 === 0) md *= 0.93;
+  }
+  return P;
+}
+function hlegend(svg, items, x, y) {
+  items.forEach(it => {
+    el('line', { x1: x, x2: x + 20, y1: y + 8, y2: y + 8, stroke: it.color, 'stroke-width': 3, 'stroke-dasharray': it.dash || '' }, svg);
+    txt(svg, x + 26, y + 13, it.name, { 'font-size': 13, fill: '#1a2024', 'font-weight': 500 });
+    x += 26 + it.name.length * 7.4 + 18;
+  });
+}
+function chart(svg, o) {
+  clear(svg); const vb = svg.viewBox.baseVal, W = vb.width, H = vb.height;
+  const m = { l: o.ml || 54, r: o.mr || 16, t: o.mt || 16, b: o.mb || 42 };
+  const xs = [], ys = []; o.series.forEach(s => s.pts.forEach(p => { xs.push(p[0]); ys.push(p[1]); }));
+  const X0 = Math.min(...xs), X1 = Math.max(...xs);
+  let Y0 = o.ymin != null ? o.ymin : Math.min(...ys), Y1 = Math.max(...ys);
+  const fx = o.xlog ? Math.log10 : (v => v), fy = o.ylog ? Math.log10 : (v => v);
+  let ylo = fy(Y0), yhi = fy(Y1);
+  if (o.ylog) { ylo = Math.floor(ylo); yhi = Math.ceil(yhi); if (yhi === ylo) yhi++; } else { ylo = o.ymin != null ? o.ymin : 0; yhi = Y1 * 1.1; }
+  const xlo = fx(X0), xhi = fx(X1);
+  const px = v => m.l + (fx(v) - xlo) / (xhi - xlo || 1) * (W - m.l - m.r);
+  const py = v => H - m.b - (fy(v) - ylo) / (yhi - ylo || 1) * (H - m.t - m.b);
+  const yt = []; if (o.ylog) { for (let k = ylo; k <= yhi; k++) yt.push(Math.pow(10, k)); } else { const st = niceStep((yhi - ylo) / 4); for (let v = ylo; v <= yhi + 1e-9; v += st) yt.push(v); }
+  yt.forEach(v => { const y = py(v); el('line', { x1: m.l, x2: W - m.r, y1: y, y2: y, stroke: '#e5e2da' }, svg); txt(svg, m.l - 7, y + 4, (o.yfmt || si)(v), { 'text-anchor': 'end', 'font-size': o.fs || 12, fill: '#526068' }); });
+  (o.xticks || []).forEach(v => { const x = px(v); el('line', { x1: x, x2: x, y1: m.t, y2: H - m.b, stroke: '#eceae4' }, svg); txt(svg, x, H - m.b + 17, (o.xfmt || si)(v), { 'text-anchor': 'middle', 'font-size': o.fs || 12, fill: '#526068' }); });
+  el('line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: '#1a2024', 'stroke-width': 1.2 }, svg);
+  el('line', { x1: m.l, x2: m.l, y1: m.t, y2: H - m.b, stroke: '#1a2024', 'stroke-width': 1.2 }, svg);
+  if (o.xlabel) txt(svg, (m.l + W - m.r) / 2, H - 6, o.xlabel, { 'text-anchor': 'middle', 'font-size': (o.fs || 12) + 1, fill: '#1a2024', 'font-weight': 500 });
+  o.series.forEach(s => {
+    const d = s.pts.map((p, i) => (i ? 'L' : 'M') + px(p[0]).toFixed(1) + ' ' + py(p[1]).toFixed(1)).join('');
+    el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': s.w || 2.5, 'stroke-dasharray': s.dash || '' }, svg);
+    s.pts.forEach(p => el('circle', { cx: px(p[0]), cy: py(p[1]), r: s.hl && s.hl(p) ? 6 : 3.6, fill: s.hl && s.hl(p) ? '#fff' : s.color, stroke: s.color, 'stroke-width': s.hl && s.hl(p) ? 2.5 : 0 }, svg));
+  });
+  if (o.legend) { let y = m.t + 14; o.series.forEach(s => { el('rect', { x: m.l + 10, y: y - 9, width: 14, height: 4, fill: s.color }, svg); txt(svg, m.l + 30, y - 3, s.name, { 'font-size': 13, fill: '#1a2024', 'font-weight': 500 }); y += 18; }); }
+  return { px, py };
+}
+function bars(svg, o) {
+  clear(svg); const vb = svg.viewBox.baseVal, W = vb.width, H = vb.height, m = { l: 56, r: 14, t: 34, b: 56 };
+  const mx = Math.max(...o.groups.flatMap(g => g.bars.map(b => b.v))) * 1.18;
+  const py = v => H - m.b - v / (mx || 1) * (H - m.t - m.b);
+  const st = niceStep(mx / 4);
+  for (let v = 0; v <= mx; v += st) { el('line', { x1: m.l, x2: W - m.r, y1: py(v), y2: py(v), stroke: '#e5e2da' }, svg); txt(svg, m.l - 7, py(v) + 4, o.fmt ? o.fmt(v) : si(v), { 'text-anchor': 'end', 'font-size': 12, fill: '#526068' }); }
+  el('line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: '#1a2024', 'stroke-width': 1.2 }, svg);
+  const gw = (W - m.l - m.r) / o.groups.length;
+  o.groups.forEach((g, gi) => {
+    const bw = Math.min(54, gw / (g.bars.length + 1.2)), x0 = m.l + gi * gw + (gw - bw * g.bars.length) / 2;
+    g.bars.forEach((b, bi) => {
+      const x = x0 + bi * bw, y = py(b.v);
+      el('rect', { x: x + 3, y, width: bw - 6, height: Math.max(0, H - m.b - y), fill: b.color, rx: 2 }, svg);
+      txt(svg, x + bw / 2, y - 5, o.fmt ? o.fmt(b.v) : si(b.v), { 'text-anchor': 'middle', 'font-size': 12.5, 'font-weight': 700, fill: '#1a2024' });
+    });
+    txt(svg, m.l + gi * gw + gw / 2, H - m.b + 20, g.label, { 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 700, fill: '#1a2024' });
+  });
+  let x = m.l + 4;
+  (o.legend || []).forEach(l => { el('rect', { x, y: 8, width: 14, height: 11, fill: l.color, rx: 2 }, svg); txt(svg, x + 20, 18, l.name, { 'font-size': 13, fill: '#1a2024', 'font-weight': 500 }); x += 40 + l.name.length * 7.6; });
+  if (o.ylabel) txt(svg, m.l, H - 8, o.ylabel, { 'font-size': 12, fill: '#526068' });
+}
+
+
+    const REAL = [{"ds": "1HSG", "n": 1559, "r": 4, "idx": "BruteForce", "cell": "-", "calls": 1559.0, "nodes": 0.0, "us": 0.8, "mem": 0, "build": 0.0016, "hits": 8.46}, {"ds": "1HSG", "n": 1559, "r": 4, "idx": "UniformGrid", "cell": "cell=4.000;ratio=1.00", "calls": 35.6, "nodes": 18.84, "us": 0.0915, "mem": 12792, "build": 0.0131, "hits": 8.46}, {"ds": "1HSG", "n": 1559, "r": 4, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 81.73, "nodes": 23.14, "us": 0.095, "mem": 9296, "build": 0.0479, "hits": 8.46}, {"ds": "1HSG", "n": 1559, "r": 6, "idx": "BruteForce", "cell": "-", "calls": 1559.0, "nodes": 0.0, "us": 0.82, "mem": 0, "build": 0.0016, "hits": 26.38}, {"ds": "1HSG", "n": 1559, "r": 6, "idx": "UniformGrid", "cell": "cell=6.000;ratio=1.00", "calls": 110.66, "nodes": 18.57, "us": 0.1341, "mem": 8184, "build": 0.013, "hits": 26.38}, {"ds": "1HSG", "n": 1559, "r": 6, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 149.71, "nodes": 35.94, "us": 0.1719, "mem": 9296, "build": 0.0369, "hits": 26.38}, {"ds": "1HSG", "n": 1559, "r": 8, "idx": "BruteForce", "cell": "-", "calls": 1559.0, "nodes": 0.0, "us": 0.85, "mem": 0, "build": 0.0016, "hits": 56.98}, {"ds": "1HSG", "n": 1559, "r": 8, "idx": "UniformGrid", "cell": "cell=8.000;ratio=1.00", "calls": 218.72, "nodes": 17.87, "us": 0.2188, "mem": 7220, "build": 0.0131, "hits": 56.98}, {"ds": "1HSG", "n": 1559, "r": 8, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 247.36, "nodes": 52.95, "us": 0.2762, "mem": 9296, "build": 0.037, "hits": 56.98}, {"ds": "1HSG", "n": 1559, "r": 10, "idx": "BruteForce", "cell": "-", "calls": 1559.0, "nodes": 0.0, "us": 0.8769, "mem": 0, "build": 0.0016, "hits": 102.64}, {"ds": "1HSG", "n": 1559, "r": 10, "idx": "UniformGrid", "cell": "cell=10.000;ratio=1.00", "calls": 376.69, "nodes": 17.38, "us": 0.2917, "mem": 6816, "build": 0.0134, "hits": 102.64}, {"ds": "1HSG", "n": 1559, "r": 10, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 356.89, "nodes": 71.19, "us": 0.4133, "mem": 9296, "build": 0.0369, "hits": 102.64}, {"ds": "1HSG", "n": 1559, "r": 12, "idx": "BruteForce", "cell": "-", "calls": 1559.0, "nodes": 0.0, "us": 0.8923, "mem": 0, "build": 0.0016, "hits": 165.54}, {"ds": "1HSG", "n": 1559, "r": 12, "idx": "UniformGrid", "cell": "cell=12.000;ratio=1.00", "calls": 545.84, "nodes": 15.58, "us": 0.4421, "mem": 6540, "build": 0.0134, "hits": 165.54}, {"ds": "1HSG", "n": 1559, "r": 12, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 483.15, "nodes": 91.86, "us": 0.575, "mem": 9296, "build": 0.0398, "hits": 165.54}, {"ds": "4HHB", "n": 4558, "r": 4, "idx": "BruteForce", "cell": "-", "calls": 4558.0, "nodes": 0.0, "us": 2.3167, "mem": 0, "build": 0.0045, "hits": 9.65}, {"ds": "4HHB", "n": 4558, "r": 4, "idx": "UniformGrid", "cell": "cell=4.000;ratio=1.00", "calls": 42.26, "nodes": 19.85, "us": 0.1, "mem": 33536, "build": 0.0544, "hits": 9.65}, {"ds": "4HHB", "n": 4558, "r": 4, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 91.1, "nodes": 36.09, "us": 0.145, "mem": 30508, "build": 0.1793, "hits": 9.65}, {"ds": "4HHB", "n": 4558, "r": 6, "idx": "BruteForce", "cell": "-", "calls": 4558.0, "nodes": 0.0, "us": 2.35, "mem": 0, "build": 0.0046, "hits": 30.22}, {"ds": "4HHB", "n": 4558, "r": 6, "idx": "UniformGrid", "cell": "cell=6.000;ratio=1.00", "calls": 131.24, "nodes": 19.62, "us": 0.1615, "mem": 23036, "build": 0.063, "hits": 30.22}, {"ds": "4HHB", "n": 4558, "r": 6, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 168.51, "nodes": 56.05, "us": 0.2591, "mem": 30508, "build": 0.1808, "hits": 30.22}, {"ds": "4HHB", "n": 4558, "r": 8, "idx": "BruteForce", "cell": "-", "calls": 4558.0, "nodes": 0.0, "us": 2.4167, "mem": 0, "build": 0.0045, "hits": 67.47}, {"ds": "4HHB", "n": 4558, "r": 8, "idx": "UniformGrid", "cell": "cell=8.000;ratio=1.00", "calls": 284.15, "nodes": 19.19, "us": 0.2538, "mem": 20540, "build": 0.0546, "hits": 67.47}, {"ds": "4HHB", "n": 4558, "r": 8, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 290.55, "nodes": 86.24, "us": 0.4429, "mem": 30508, "build": 0.1874, "hits": 67.47}, {"ds": "4HHB", "n": 4558, "r": 10, "idx": "BruteForce", "cell": "-", "calls": 4558.0, "nodes": 0.0, "us": 2.4667, "mem": 0, "build": 0.0045, "hits": 125.07}, {"ds": "4HHB", "n": 4558, "r": 10, "idx": "UniformGrid", "cell": "cell=10.000;ratio=1.00", "calls": 502.72, "nodes": 17.95, "us": 0.3895, "mem": 19244, "build": 0.0542, "hits": 125.07}, {"ds": "4HHB", "n": 4558, "r": 10, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 444.87, "nodes": 123.18, "us": 0.69, "mem": 30508, "build": 0.1885, "hits": 125.07}, {"ds": "4HHB", "n": 4558, "r": 12, "idx": "BruteForce", "cell": "-", "calls": 4558.0, "nodes": 0.0, "us": 2.56, "mem": 0, "build": 0.0045, "hits": 205.79}, {"ds": "4HHB", "n": 4558, "r": 12, "idx": "UniformGrid", "cell": "cell=12.000;ratio=1.00", "calls": 789.88, "nodes": 17.32, "us": 0.5786, "mem": 18836, "build": 0.0389, "hits": 205.79}, {"ds": "4HHB", "n": 4558, "r": 12, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 648.45, "nodes": 173.93, "us": 1.0714, "mem": 30508, "build": 0.1865, "hits": 205.79}, {"ds": "1AON", "n": 58870, "r": 4, "idx": "BruteForce", "cell": "-", "calls": 58870.0, "nodes": 0.0, "us": 29.4, "mem": 0, "build": 0.0652, "hits": 8.54}, {"ds": "1AON", "n": 58870, "r": 4, "idx": "UniformGrid", "cell": "cell=4.000;ratio=1.00", "calls": 35.08, "nodes": 20.25, "us": 0.093, "mem": 494684, "build": 0.7348, "hits": 8.54}, {"ds": "1AON", "n": 58870, "r": 4, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 97.11, "nodes": 30.59, "us": 0.1243, "mem": 333772, "build": 2.7604, "hits": 8.54}, {"ds": "1AON", "n": 58870, "r": 6, "idx": "BruteForce", "cell": "-", "calls": 58870.0, "nodes": 0.0, "us": 29.4, "mem": 0, "build": 0.0664, "hits": 25.34}, {"ds": "1AON", "n": 58870, "r": 6, "idx": "UniformGrid", "cell": "cell=6.000;ratio=1.00", "calls": 102.05, "nodes": 19.91, "us": 0.1439, "mem": 313820, "build": 0.7009, "hits": 25.34}, {"ds": "1AON", "n": 58870, "r": 6, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 181.9, "nodes": 46.45, "us": 0.2391, "mem": 333772, "build": 2.7701, "hits": 25.34}, {"ds": "1AON", "n": 58870, "r": 8, "idx": "BruteForce", "cell": "-", "calls": 58870.0, "nodes": 0.0, "us": 29.6, "mem": 0, "build": 0.0627, "hits": 54.03}, {"ds": "1AON", "n": 58870, "r": 8, "idx": "UniformGrid", "cell": "cell=8.000;ratio=1.00", "calls": 224.54, "nodes": 19.32, "us": 0.2207, "mem": 267884, "build": 0.686, "hits": 54.03}, {"ds": "1AON", "n": 58870, "r": 8, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 299.62, "nodes": 67.59, "us": 0.4133, "mem": 333772, "build": 2.791, "hits": 54.03}, {"ds": "1AON", "n": 58870, "r": 10, "idx": "BruteForce", "cell": "-", "calls": 58870.0, "nodes": 0.0, "us": 29.7, "mem": 0, "build": 0.061, "hits": 98.64}, {"ds": "1AON", "n": 58870, "r": 10, "idx": "UniformGrid", "cell": "cell=10.000;ratio=1.00", "calls": 404.08, "nodes": 19.48, "us": 0.35, "mem": 253484, "build": 0.6607, "hits": 98.64}, {"ds": "1AON", "n": 58870, "r": 10, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 448.53, "nodes": 92.47, "us": 0.6455, "mem": 333772, "build": 2.8193, "hits": 98.64}, {"ds": "1AON", "n": 58870, "r": 12, "idx": "BruteForce", "cell": "-", "calls": 58870.0, "nodes": 0.0, "us": 29.8, "mem": 0, "build": 0.0604, "hits": 162.38}, {"ds": "1AON", "n": 58870, "r": 12, "idx": "UniformGrid", "cell": "cell=12.000;ratio=1.00", "calls": 673.28, "nodes": 19.2, "us": 0.55, "mem": 245276, "build": 0.6858, "hits": 162.38}, {"ds": "1AON", "n": 58870, "r": 12, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 628.38, "nodes": 121.03, "us": 0.9375, "mem": 333772, "build": 2.815, "hits": 162.38}, {"ds": "4V5D", "n": 296042, "r": 4, "idx": "BruteForce", "cell": "-", "calls": 296042.0, "nodes": 0.0, "us": 147.8, "mem": 0, "build": 0.5025, "hits": 8.21}, {"ds": "4V5D", "n": 296042, "r": 4, "idx": "UniformGrid", "cell": "cell=4.000;ratio=1.00", "calls": 32.57, "nodes": 20.23, "us": 0.0967, "mem": 3705516, "build": 5.3394, "hits": 8.21}, {"ds": "4V5D", "n": 296042, "r": 4, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 75.34, "nodes": 38.88, "us": 0.1437, "mem": 1970588, "build": 17.9358, "hits": 8.21}, {"ds": "4V5D", "n": 296042, "r": 6, "idx": "BruteForce", "cell": "-", "calls": 296042.0, "nodes": 0.0, "us": 148.0, "mem": 0, "build": 0.5794, "hits": 23.77}, {"ds": "4V5D", "n": 296042, "r": 6, "idx": "UniformGrid", "cell": "cell=6.000;ratio=1.00", "calls": 96.69, "nodes": 19.89, "us": 0.1359, "mem": 1944492, "build": 3.6233, "hits": 23.77}, {"ds": "4V5D", "n": 296042, "r": 6, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 145.87, "nodes": 60.85, "us": 0.32, "mem": 1970588, "build": 17.1827, "hits": 23.77}, {"ds": "4V5D", "n": 296042, "r": 8, "idx": "BruteForce", "cell": "-", "calls": 296042.0, "nodes": 0.0, "us": 148.1, "mem": 0, "build": 0.4974, "hits": 51.01}, {"ds": "4V5D", "n": 296042, "r": 8, "idx": "UniformGrid", "cell": "cell=8.000;ratio=1.00", "calls": 215.06, "nodes": 20.09, "us": 0.2233, "mem": 1504044, "build": 3.6015, "hits": 51.01}, {"ds": "4V5D", "n": 296042, "r": 8, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 248.01, "nodes": 89.67, "us": 0.5286, "mem": 1970588, "build": 17.0864, "hits": 51.01}, {"ds": "4V5D", "n": 296042, "r": 10, "idx": "BruteForce", "cell": "-", "calls": 296042.0, "nodes": 0.0, "us": 148.5, "mem": 0, "build": 0.5785, "hits": 92.75}, {"ds": "4V5D", "n": 296042, "r": 10, "idx": "UniformGrid", "cell": "cell=10.000;ratio=1.00", "calls": 399.12, "nodes": 20.17, "us": 0.34, "mem": 1352652, "build": 3.7294, "hits": 92.75}, {"ds": "4V5D", "n": 296042, "r": 10, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 386.86, "nodes": 126.89, "us": 0.8833, "mem": 1970588, "build": 17.0171, "hits": 92.75}, {"ds": "4V5D", "n": 296042, "r": 12, "idx": "BruteForce", "cell": "-", "calls": 296042.0, "nodes": 0.0, "us": 148.7, "mem": 0, "build": 0.5047, "hits": 154.03}, {"ds": "4V5D", "n": 296042, "r": 12, "idx": "UniformGrid", "cell": "cell=12.000;ratio=1.00", "calls": 658.58, "nodes": 19.93, "us": 0.5312, "mem": 1281324, "build": 3.6113, "hits": 154.03}, {"ds": "4V5D", "n": 296042, "r": 12, "idx": "KdTree", "cell": "split=LongestSpread;leaf=16", "calls": 555.77, "nodes": 170.44, "us": 1.32, "mem": 1970588, "build": 16.9805, "hits": 154.03}];
+    const ds = ['1HSG', '4HHB', '1AON', '4V5D']; let rad = 4;
+    const get = (d, i, r) => REAL.find(x => x.ds === d && x.idx === i && x.r === r);
+    function draw() {
+      let h = '<tr><th rowspan="2">PDB</th><th rowspan="2" class="n">Atoms</th><th colspan="3" style="text-align:center">dist² checks</th><th colspan="3" style="text-align:center">Median (µs)</th><th rowspan="2" class="n">Grid gain</th></tr><tr><th class="n">Brute</th><th class="n">Grid</th><th class="n">KD</th><th class="n">Brute</th><th class="n">Grid</th><th class="n">KD</th></tr>';
+      let gc = 0, lo = 1e9, hi = 0;
+      ds.forEach(d => {
+        const b = get(d, 'BruteForce', rad), g = get(d, 'UniformGrid', rad), k = get(d, 'KdTree', rad);
+        lo = Math.min(lo, k.us / g.us); hi = Math.max(hi, k.us / g.us); if (g.calls <= k.calls) gc++;
+        h += '<tr><td><strong>' + d + '</strong></td><td class="n">' + fmtI(b.n) + '</td><td class="n">' + fmtI(b.calls) + '</td><td class="n">' + g.calls.toFixed(0) + '</td><td class="n">' + k.calls.toFixed(0) + '</td><td class="n">' + b.us.toFixed(1) + '</td><td class="n"><strong>' + g.us.toFixed(2) + '</strong></td><td class="n">' + k.us.toFixed(2) + '</td><td class="n"><strong>' + fmtI(b.us / g.us) + '×</strong></td></tr>';
+      });
+      $('#rt').innerHTML = h;
+      const svg = $('#mem'), n = get('4V5D', 'BruteForce', rad).n; clear(svg);
+      const items = [['UniformGrid', '#0072b2'], ['KdTree', '#1b4d47']].map(([i, c]) => ({ i, c, v: get('4V5D', i, rad).mem / n }));
+      const mx = Math.max(...items.map(x => x.v)) * 1.35;
+      items.forEach((x, k) => {
+        const y = 8 + k * 42;
+        txt(svg, 0, y + 20, x.i, { 'font-size': 14, 'font-weight': 700, fill: '#1a2024' });
+        el('rect', { x: 108, y, width: (x.v / mx) * 240, height: 26, fill: x.c, rx: 2 }, svg);
+        txt(svg, 116 + (x.v / mx) * 240, y + 19, x.v.toFixed(1) + ' B/atom', { 'font-size': 14, 'font-weight': 700, fill: '#1a2024' });
+      });
+      const C = { BruteForce: '#52525b', UniformGrid: '#0072b2', KdTree: '#1b4d47' };
+      chart($('#rc'), { series: ['BruteForce', 'UniformGrid', 'KdTree'].map(i => ({ name: i, color: C[i], pts: ds.map(d => get(d, i, rad)).map(x => [x.n, x.us]) })), xlog: true, ylog: true, xticks: [1559, 4558, 58870, 296042], xfmt: v => si(v), xlabel: 'atoms (1HSG → 4V5D)', legend: true, ml: 46, mb: 40, mr: 12, fs: 11.5 });
+      $('#rr-take').innerHTML = '<strong>Grid vs. KdTree at r = ' + rad + ' Å:</strong> KdTree latency is <strong>' + lo.toFixed(1) + '×–' + hi.toFixed(1) + '×</strong> Grid latency (fewer checks for Grid on ' + gc + '/4 structures). At r ≥ 10 Å, KdTree checks fewer distances while Grid stays slightly faster in wall-clock time.';
+    }
+    seg('rr', v => { rad = +v; draw(); });
+    const gc4 = ds.map(d => get(d, 'UniformGrid', 4).calls);
+    $('#rt-a').textContent = Math.min(...gc4).toFixed(0) + '–' + Math.max(...gc4).toFixed(0);
+    draw();
+    
+</script>
+</body>
+</html>
